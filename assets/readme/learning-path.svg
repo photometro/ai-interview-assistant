@@ -1,44 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="680" viewBox="0 0 900 680" role="img" aria-labelledby="title desc">
-  <title id="title">AI面试助手的五步学习路径</title>
-  <desc id="desc">导入自己的资料，借助 AI 梳理判断和步骤，自己选择并用自己的话回答，再进行语音模拟面试，最后通过文字复盘和间隔复习巩固。</desc>
-  <rect width="900" height="680" rx="24" fill="#F3F1F5"/>
-  <path d="M76 78v524" fill="none" stroke="#C9C8D8" stroke-width="3" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600" viewBox="0 0 900 600" role="img" aria-labelledby="title desc">
+  <title id="title">AI面试助手：从资料到真实表达</title>
+  <desc id="desc">四步学习闭环：导入自己的资料，借助 AI 理解判断和理由，自己选择并回答，再进行语音面试、文字复盘和间隔复习。</desc>
 
+  <rect width="900" height="600" rx="28" fill="#F5F3F0"/>
   <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif">
-    <g transform="translate(0 26)">
-      <rect x="118" y="0" width="742" height="104" rx="18" fill="#FFFFFF" stroke="#DEDCE7" stroke-width="2"/>
-      <circle cx="76" cy="52" r="27" fill="#E9E8F2" stroke="#F3F1F5" stroke-width="6"/>
-      <text x="76" y="61" text-anchor="middle" font-size="25" font-weight="700" fill="#676C9D">01</text>
-      <text x="154" y="47" font-size="38" font-weight="700" fill="#29343A">导入自己的资料</text>
-      <text x="154" y="81" font-size="28" fill="#737A82">建立可以反复练习的题库</text>
+    <text x="56" y="55" font-size="20" font-weight="700" letter-spacing="1.2" fill="#B9653F">从资料到真实表达</text>
+    <text x="56" y="104" font-size="38" font-weight="700" fill="#292D30">面试准备，不只是在读答案</text>
+    <text x="56" y="139" font-size="23" fill="#686B70">让 AI 帮你弄懂，让练习帮你答出来。</text>
+
+    <path d="M73 188v344" fill="none" stroke="#D7D2CD" stroke-width="3" stroke-linecap="round"/>
+
+    <g transform="translate(0 166)">
+      <rect x="118" y="0" width="726" height="84" rx="18" fill="#FFFFFF" stroke="#E1DDD8" stroke-width="2"/>
+      <circle cx="73" cy="42" r="25" fill="#FFFFFF" stroke="#D7D2CD" stroke-width="3"/>
+      <text x="73" y="50" text-anchor="middle" font-size="20" font-weight="700" fill="#73716F">01</text>
+      <text x="150" y="36" font-size="30" font-weight="700" fill="#292D30">资料成为个人题库</text>
+      <text x="150" y="66" font-size="23" fill="#686B70">导入题目与参考答案，保留你的岗位和经验语境</text>
     </g>
-    <g transform="translate(0 151)">
-      <rect x="118" y="0" width="742" height="104" rx="18" fill="#ECEBF4" stroke="#D9D7E5" stroke-width="2"/>
-      <circle cx="76" cy="52" r="27" fill="#7776A8" stroke="#F3F1F5" stroke-width="6"/>
-      <text x="76" y="61" text-anchor="middle" font-size="25" font-weight="700" fill="#FFFFFF">02</text>
-      <text x="154" y="47" font-size="38" font-weight="700" fill="#29343A">AI 整理判断和步骤</text>
-      <text x="154" y="81" font-size="28" fill="#646783">把“怎么做”与“为什么”讲清楚</text>
+
+    <g transform="translate(0 269)">
+      <rect x="118" y="0" width="726" height="84" rx="18" fill="#F5EDE8" stroke="#E7D7CD" stroke-width="2"/>
+      <circle cx="73" cy="42" r="25" fill="#B9653F" stroke="#F5F3F0" stroke-width="5"/>
+      <text x="73" y="50" text-anchor="middle" font-size="20" font-weight="700" fill="#FFFFFF">02</text>
+      <text x="150" y="36" font-size="30" font-weight="700" fill="#292D30">AI 拆清判断和原因</text>
+      <text x="150" y="66" font-size="23" fill="#686B70">按本题资料解释步骤与理由；没听懂可以继续追问</text>
     </g>
-    <g transform="translate(0 276)">
-      <rect x="118" y="0" width="742" height="104" rx="18" fill="#FFFFFF" stroke="#DEDCE7" stroke-width="2"/>
-      <circle cx="76" cy="52" r="27" fill="#E9E8F2" stroke="#F3F1F5" stroke-width="6"/>
-      <text x="76" y="61" text-anchor="middle" font-size="25" font-weight="700" fill="#676C9D">03</text>
-      <text x="154" y="47" font-size="38" font-weight="700" fill="#29343A">自己选择，再用自己的话回答</text>
-      <text x="154" y="81" font-size="28" fill="#737A82">从认出答案，走向独立表达</text>
+
+    <g transform="translate(0 372)">
+      <rect x="118" y="0" width="726" height="84" rx="18" fill="#FFFFFF" stroke="#E1DDD8" stroke-width="2"/>
+      <circle cx="73" cy="42" r="25" fill="#FFFFFF" stroke="#D7D2CD" stroke-width="3"/>
+      <text x="73" y="50" text-anchor="middle" font-size="20" font-weight="700" fill="#B9653F">03</text>
+      <text x="150" y="36" font-size="30" font-weight="700" fill="#292D30">你先选择，再用自己的话回答</text>
+      <text x="150" y="66" font-size="23" fill="#686B70">练习主动回忆，AI 再反馈回答覆盖与可补充之处</text>
     </g>
-    <g transform="translate(0 401)">
-      <rect x="118" y="0" width="742" height="104" rx="18" fill="#FFFFFF" stroke="#DEDCE7" stroke-width="2"/>
-      <circle cx="76" cy="52" r="27" fill="#E9E8F2" stroke="#F3F1F5" stroke-width="6"/>
-      <text x="76" y="61" text-anchor="middle" font-size="25" font-weight="700" fill="#676C9D">04</text>
-      <text x="154" y="47" font-size="38" font-weight="700" fill="#29343A">语音模拟面试</text>
-      <text x="154" y="81" font-size="28" fill="#737A82">自然对话，并根据回答继续追问</text>
-    </g>
-    <g transform="translate(0 526)">
-      <rect x="118" y="0" width="742" height="104" rx="18" fill="#FFFFFF" stroke="#DEDCE7" stroke-width="2"/>
-      <circle cx="76" cy="52" r="27" fill="#E9E8F2" stroke="#F3F1F5" stroke-width="6"/>
-      <text x="76" y="61" text-anchor="middle" font-size="25" font-weight="700" fill="#676C9D">05</text>
-      <text x="154" y="47" font-size="38" font-weight="700" fill="#29343A">文字复盘与间隔复习</text>
-      <text x="154" y="81" font-size="28" fill="#737A82">记录薄弱点，再回到练习巩固</text>
+
+    <g transform="translate(0 475)">
+      <rect x="118" y="0" width="726" height="84" rx="18" fill="#292D30"/>
+      <circle cx="73" cy="42" r="25" fill="#B9653F" stroke="#F5F3F0" stroke-width="5"/>
+      <text x="73" y="50" text-anchor="middle" font-size="20" font-weight="700" fill="#FFFFFF">04</text>
+      <text x="150" y="36" font-size="30" font-weight="700" fill="#FFFFFF">练到真实面试里</text>
+      <text x="150" y="66" font-size="23" fill="#E3E1DE">语音对话与追问，文字复盘后回到间隔复习</text>
     </g>
   </g>
 </svg>

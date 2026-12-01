@@ -887,4 +887,4 @@ app.post('/api/backup/restore',(req,res)=>{
 
 app.use('/api',(_req,res)=>res.status(404).json({error:'找不到这个接口。'}));
 app.use((error:unknown,_req:Request,res:Response,_next:unknown)=>{console.error('Request failed:',errorMessage(error));res.status(500).json({error:'本机服务遇到错误，请重试。'});});
-app.listen(port,'127.0.0.1',()=>{console.log(`拿到大结果 API ready at http://127.0.0.1:${port}`);scheduleLearningPreparationWorker(250);});
+app.listen(port,'127.0.0.1',()=>{console.log(`AI面试助手 API ready at http://127.0.0.1:${port}`);scheduleLearningPreparationWorker(250);});

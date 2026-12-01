@@ -1,4 +1,4 @@
-# 拿到大结果
+# AI面试助手
 
 <p align="center"><strong>把面试资料变成理解、练习、开口表达与复盘。</strong></p>
 <p align="center">一个以本机数据为主、由 AI 学习教练辅助的面试准备工具。</p>

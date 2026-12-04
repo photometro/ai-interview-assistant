@@ -1,9 +1,21 @@
 import type { UserProfile } from './profile';
 import type { HomeTheme } from './homeTheme';
+import type { A2UISurface } from './a2ui';
+
+export type { A2UIBlock, A2UIComponent, A2UISurface } from './a2ui';
 
 export type Mastery = 'new' | 'weak' | 'fuzzy' | 'known';
 export type QuestionType = 'knowledge' | 'scenario' | 'experience' | 'other';
 export type Category = { id: string; title: string; sortOrder: number; questionCount: number; knownCount: number };
+export type LearningPresentation =
+  | { mode: 'sequence'; rationale: string; items: Array<{ title: string; body: string; reason?: string; signal?: string }> }
+  | { mode: 'relationships'; rationale: string; focus: string; nodes: Array<{ title: string; body: string }>; relationships: Array<{ from: number; to: number; label: string; reason?: string }>; takeaway: string }
+  | { mode: 'coach'; rationale: string; prompt: string; hint: string; takeaway: string }
+  | { mode: 'example'; rationale: string; scenario: string; reasoning: string; takeaway: string }
+  | { mode: 'contrast'; rationale: string; leftLabel: string; leftBody: string; rightLabel: string; rightBody: string }
+  | { mode: 'checklist'; rationale: string; items: string[] }
+  | { mode: 'insight'; rationale: string; body: string };
+export type LearningRecallCheck = { prompt: string; hint: string; successSignal: string };
 export type LearningPackage = {
   version: 1;
   source: 'ai';
@@ -17,6 +29,8 @@ export type LearningPackage = {
   keyPointDetails?: string[];
   keyPointReasons?: string[];
   keyPointChecks?: string[];
+  presentation?: LearningPresentation;
+  recallCheck?: LearningRecallCheck | null;
   memoryCue?: string;
   followUps?: Array<{ question: string; interviewerIntent: string; answerGuide: string }>;
   quiz: null | {
@@ -27,7 +41,7 @@ export type LearningPackage = {
   variant: null | { question: string; focus: string; answerGuide: string };
   suggestedAnswer: string;
 };
-export type LearningTutorMessage = { role: 'user' | 'assistant'; content: string };
+export type LearningTutorMessage = { role: 'user' | 'assistant'; content: string; surface?: A2UISurface };
 export type LearningPreparationStatus = 'queued' | 'processing' | 'ready' | 'failed';
 export type LearningPreparation = { questionId: string; status: LearningPreparationStatus; package: LearningPackage | null; error: string };
 export type Question = {
@@ -65,7 +79,7 @@ export const api = {
   generateLearningPackage: (id: string) => request<LearningPackage>(`/api/ai/questions/${id}/learning-package`, { method: 'POST', body: '{}' }),
   queueLearningPreparations: (questionIds: string[]) => request<{ preparations: LearningPreparation[] }>('/api/ai/learning-preparations', { method: 'POST', body: JSON.stringify({ questionIds }) }),
   getLearningPreparations: (questionIds: string[]) => request<{ preparations: LearningPreparation[] }>(`/api/ai/learning-preparations?ids=${encodeURIComponent(questionIds.join(','))}`),
-  askLearningTutor: (id: string, data: { messages: LearningTutorMessage[]; learningPackage?: LearningPackage }) => request<{ reply: string }>(`/api/ai/questions/${id}/tutor`, { method: 'POST', body: JSON.stringify(data) }),
+  askLearningTutor: (id: string, data: { messages: LearningTutorMessage[]; learningPackage?: LearningPackage }) => request<{ reply: string; surface: A2UISurface | null }>(`/api/ai/questions/${id}/tutor`, { method: 'POST', body: JSON.stringify(data) }),
   saveLearningPackage: (id: string, learningPackage: LearningPackage) => request<LearningPackage>(`/api/questions/${id}/learning-package`, { method: 'PUT', body: JSON.stringify(learningPackage) }),
   addLearningVariant: (id: string) => request<{ id: string; alreadyExists: boolean }>(`/api/questions/${id}/learning-package/variant`, { method: 'POST', body: '{}' }),
   deleteLearningPackage: (id: string) => request<{ ok: boolean }>(`/api/questions/${id}/learning-package`, { method: 'DELETE' }),

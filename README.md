@@ -62,3 +62,7 @@ npm run dev       # 前后端开发服务
 npm run build     # 类型检查并构建生产前端
 npm start         # 启动生产 API 服务
 ```
+
+## 许可证
+
+本项目采用 [MIT License](LICENSE)。

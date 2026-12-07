@@ -8,6 +8,7 @@ export function ImportPage({ onDone, onCancel, configured }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<ParsedDocument | null>(null);
   const [fileName, setFileName] = useState('');
+  const [reviewDirection, setReviewDirection] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [paste, setPaste] = useState('');
@@ -16,7 +17,7 @@ export function ImportPage({ onDone, onCancel, configured }: Props) {
   const [planLoading, setPlanLoading] = useState(true);
   useEffect(() => { let alive = true; void api.getSettings().then(settings => alive && setLearningPlan({ practiceGroupSize: settings.practiceGroupSize, initialPreparationGroups: settings.initialPreparationGroups })).catch(() => undefined).finally(() => alive && setPlanLoading(false)); return () => { alive = false; }; }, []);
   const parseFile = async (file: File) => {
-    setError(''); setBusy(true); setFileName(file.name);
+    setError(''); setBusy(true); setFileName(file.name); setReviewDirection('');
     try { const ext=file.name.split('.').pop()?.toLowerCase()??'';const needsOcr=['doc','pdf','ppt','pptx','png','jpg','jpeg','webp','gif','bmp','tiff'].includes(ext);if(needsOcr&&!configured)throw new Error('该格式需要 DeepSeek OCR。先配置 API Key，或在 Word/WPS 中另存为 .docx。');let result:ParsedDocument;if(needsOcr){const ocr=await api.ocrFile(file,richLayout?'rich_layout_recognition':'text_recognition');const cleanedOcr=ocr.text.replace(/<｜[^｜]*｜>/g,' ').replace(/\[\[\s*\d{1,4}\s*,\s*\d{1,4}\s*,\s*\d{1,4}\s*,\s*\d{1,4}\s*\]\]/g,' ').replace(/[ \t]+/g,' ');result=await parseDocument(new File([cleanedOcr],file.name.replace(/\.[^.]+$/,'.txt'),{type:'text/plain'}));result.warnings.unshift(`OCR 已读取 ${ocr.pageCount} 页，请逐题检查识别结果。`);if(ocr.pages.some(p=>p.finishReason==='length'))result.warnings.push('部分页面达到输出长度上限，可能存在截断；请对照原文件补全。');}else result=await parseDocument(file);setDraft(result);if(!result.questions.length)setError(result.warnings[0]??'没有自动识别到题目，请检查格式或手动添加。'); }
     catch (e) { setDraft(null); setError(e instanceof Error ? e.message : '读取文件失败。'); }
     finally { setBusy(false); }
@@ -26,7 +27,7 @@ export function ImportPage({ onDone, onCancel, configured }: Props) {
   const save = async () => {
     if (!draft?.questions.length) return;
     setBusy(true); setError('');
-    try { const result = await api.importBook({ title: draft.title || '我的面试题', sourceName: fileName || '粘贴文本', practiceGroupSize: learningPlan.practiceGroupSize, initialPreparationGroups: learningPlan.initialPreparationGroups, questions: draft.questions }); onDone(result.book.id, result.preparationQueued, result.duplicate, { practiceGroupSize: result.book.practiceGroupSize ?? learningPlan.practiceGroupSize, initialPreparationGroups: result.book.initialPreparationGroups ?? learningPlan.initialPreparationGroups }); }
+    try { const result = await api.importBook({ title: draft.title || '我的面试题', sourceName: fileName || '粘贴文本', description: reviewDirection.trim(), practiceGroupSize: learningPlan.practiceGroupSize, initialPreparationGroups: learningPlan.initialPreparationGroups, questions: draft.questions }); onDone(result.book.id, result.preparationQueued, result.duplicate, { practiceGroupSize: result.book.practiceGroupSize ?? learningPlan.practiceGroupSize, initialPreparationGroups: result.book.initialPreparationGroups ?? learningPlan.initialPreparationGroups }); }
     catch (e) { setError(e instanceof Error ? e.message : '导入失败，请重试。'); }
     finally { setBusy(false); }
   };
@@ -35,7 +36,7 @@ export function ImportPage({ onDone, onCancel, configured }: Props) {
   const prewarmCount = draft ? Math.min(draft.questions.length, learningPlan.practiceGroupSize * learningPlan.initialPreparationGroups) : 0;
   return <div className="page-stack import-page">
     <button className="back-link" onClick={onCancel}><ArrowLeft size={16}/> 返回题库</button>
-    <div className="page-title"><span className="title-icon"><UploadCloud size={21}/></span><div><div className="eyebrow">整理成个人题卡</div><h1>导入面试题</h1><p>把已有资料变成可以反复练习的专属题库。</p></div></div>
+    <div className="page-title"><span className="title-icon"><UploadCloud size={21}/></span><div><div className="eyebrow">整理成个人题卡</div><h1>导入面试题</h1><p>每次导入都会单独成为一本题库，之后可切换不同复习方向。</p></div></div>
     {!draft && <>
       <div className="surface-card import-guide"><div className="import-guide-icon"><FileText size={22}/></div><div><b>支持多种常见格式</b><p>DOCX 本机解析；DOC、PDF、PPT、扫描件和图片走 DeepSeek OCR；另支持 TXT、Markdown、CSV、TSV、HTML 与粘贴文本。</p></div></div>
       <button className="dropzone" onClick={() => inputRef.current?.click()} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) void parseFile(f); }}><span className="upload-art"><UploadCloud size={26}/></span><b>拖入文件，或点击选择</b><small>建议小于 8 MB · OCR 文件会发送至 DeepSeek</small>{busy && <span className="inline-loading"><LoaderCircle size={16} className="spin"/> 正在解析文档…</span>}<input ref={inputRef} type="file" accept=".docx,.doc,.pdf,.ppt,.pptx,.txt,.md,.csv,.tsv,.html,.htm,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tiff" hidden onChange={e => e.target.files?.[0] && void parseFile(e.target.files[0])}/></button>
@@ -46,7 +47,8 @@ export function ImportPage({ onDone, onCancel, configured }: Props) {
     </>}
     {draft && <>
       <div className="import-summary"><span className="file-pill"><FileText size={15}/>{fileName}</span><span className="detected-count">识别到 <b>{draft.questions.length}</b> 道题</span><button className="text-button" onClick={() => setDraft(null)}>换个文件</button></div>
-      <div className="surface-card import-title-field"><label htmlFor="book-title">题库名称</label><input id="book-title" value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} placeholder="给题库起个名字" maxLength={120}/></div>
+      <div className="surface-card import-title-field"><label htmlFor="book-title">资料名称</label><input id="book-title" value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} placeholder="例如：前端开发复习资料" maxLength={120}/></div>
+      <div className="surface-card import-title-field import-direction-field"><label htmlFor="review-direction">复习方向 <small>选填</small></label><input id="review-direction" value={reviewDirection} onChange={e => setReviewDirection(e.target.value)} placeholder="例如：React、浏览器原理与性能优化" maxLength={500}/><p>切换资料时会显示这条方向，帮助你区分不同题库。</p></div>
       <section className="surface-card import-learning-plan" aria-labelledby="import-learning-plan-title">
         <div className="import-learning-plan-heading"><span className="import-learning-plan-icon"><Layers3 size={19}/></span><div><h2 id="import-learning-plan-title">练习节奏与 AI 预热</h2><p>导入时一起确定分组方式和 AI 练习包的准备进度。</p></div></div>
         <div className="learning-plan-controls import-learning-plan-controls">

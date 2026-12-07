@@ -1,4 +1,5 @@
 import type { LearningPackage, LearningPresentation } from './api';
+import type { A2UIBlock, A2UILearningBlock } from './a2ui';
 
 type JsonRecord = Record<string, unknown>;
 type LearningQuestionContext = { question?: string; type?: string };
@@ -10,6 +11,68 @@ function asRecord(value: unknown): JsonRecord | null {
 
 function readText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+function normalizeLearningBlock(value: unknown): A2UILearningBlock | null {
+  const block = asRecord(value);
+  if (!block) return null;
+  const title = readText(block.title);
+  if (!title) return null;
+  switch (block.type) {
+    case 'callout': {
+      const body = readText(block.body);
+      if (!body) return null;
+      const tone = block.tone === 'caution' || block.tone === 'practice' ? block.tone : 'insight';
+      return { type: 'callout', title, body, tone };
+    }
+    case 'steps': {
+      const items = Array.isArray(block.items) ? block.items.flatMap((value) => {
+        const item = asRecord(value);
+        const itemTitle = readText(item?.title);
+        const body = readText(item?.body);
+        return itemTitle && body ? [{ title: itemTitle, body, ...(readText(item?.reason) ? { reason: readText(item?.reason) } : {}), ...(readText(item?.signal) ? { signal: readText(item?.signal) } : {}) }] : [];
+      }).slice(0, 4) : [];
+      return items.length >= 2 ? { type: 'steps', title, items } : null;
+    }
+    case 'example': {
+      const scenario = readText(block.scenario);
+      const reasoning = readText(block.reasoning);
+      const takeaway = readText(block.takeaway);
+      return scenario && reasoning ? { type: 'example', title, scenario, reasoning, ...(takeaway ? { takeaway } : {}) } : null;
+    }
+    case 'contrast': {
+      const leftLabel = readText(block.leftLabel);
+      const leftBody = readText(block.leftBody);
+      const rightLabel = readText(block.rightLabel);
+      const rightBody = readText(block.rightBody);
+      return leftLabel && leftBody && rightLabel && rightBody ? { type: 'contrast', title, leftLabel, leftBody, rightLabel, rightBody } : null;
+    }
+    case 'checklist': {
+      const items = Array.isArray(block.items) ? block.items.map(readText).filter(Boolean).slice(0, 4) : [];
+      return items.length >= 2 ? { type: 'checklist', title, items } : null;
+    }
+    case 'relationship-map': {
+      const focus = readText(block.focus);
+      const takeaway = readText(block.takeaway);
+      const nodes = Array.isArray(block.nodes) ? block.nodes.flatMap((value) => {
+        const node = asRecord(value);
+        const nodeTitle = readText(node?.title);
+        const body = readText(node?.body);
+        return nodeTitle && body ? [{ title: nodeTitle, body }] : [];
+      }).slice(0, 4) : [];
+      const links = Array.isArray(block.links) ? block.links.flatMap((value) => {
+        const link = asRecord(value);
+        const from = Number(link?.from);
+        const to = Number(link?.to);
+        const label = readText(link?.label);
+        if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0 || from >= nodes.length || to >= nodes.length || from === to || !label) return [];
+        const reason = readText(link?.reason);
+        return [{ from, to, label, ...(reason ? { reason } : {}) }];
+      }).slice(0, 4) : [];
+      return focus && takeaway && nodes.length >= 2 && links.length ? { type: 'relationship-map', title, focus, nodes, links, takeaway } : null;
+    }
+    default: return null;
+  }
 }
 
 function compactText(value: string, limit: number): string {
@@ -65,11 +128,13 @@ function inferFallbackPresentation(pack: LearningPackage | null | undefined, que
   const evidenceText = [questionText, pack.explanation, pack.answerStructure, ...points.flatMap((point) => [point.title, point.body, point.reason])].join(' ');
 
   if (question.type === 'experience') return {
-    mode: 'coach',
-    rationale: '经历题先提取真实行动，再组织表达。',
-    prompt: '先不看参考答案，回想一次你亲自处理过的相关情境：当时发生了什么，你最先做了什么？',
-    hint: '先写真实背景和你承担的部分，再回忆当时的判断依据。',
-    takeaway: '说清自己的行动、理由和可验证的结果。',
+    mode: 'insight',
+    rationale: '先理解面试官要听什么，再联系自己的真实经历。',
+    body: [
+      pack.purpose ? `面试官想确认：${pack.purpose}` : '',
+      pack.explanation,
+      pack.answerStructure ? `回答时可以这样组织：${pack.answerStructure}` : '',
+    ].filter(Boolean).join('\n\n') || '这是一道经历题。先理解题目要确认的能力，再在回答阶段选择真实经历，说明自己的行动、判断依据和结果。',
   };
 
   if (points.length >= 2 && points.length <= 5) {
@@ -121,6 +186,13 @@ export function resolveLearningPresentation(pack: LearningPackage | null | undef
 
   const rationale = readText(raw.rationale) || '根据本题内容选择一种更清楚的解释方式。';
   switch (raw.mode) {
+    case 'composition': {
+      const blocks = Array.isArray(raw.blocks) ? raw.blocks.map(normalizeLearningBlock).filter((block): block is A2UILearningBlock => Boolean(block)).slice(0, 2) : [];
+      const uniqueTypes = new Set(blocks.map((block) => block.type));
+      return blocks.length && blocks.length === uniqueTypes.size
+        ? { mode: 'composition', rationale, blocks }
+        : inferFallbackPresentation(pack, question);
+    }
     case 'sequence': {
       const supplied = Array.isArray(raw.items) ? raw.items.map(asRecord).filter((item): item is JsonRecord => Boolean(item)) : [];
       const validItems = supplied.flatMap((item) => {
@@ -166,10 +238,16 @@ export function resolveLearningPresentation(pack: LearningPackage | null | undef
         : inferFallbackPresentation(pack, question);
     }
     case 'coach': {
-      const prompt = readText(raw.prompt);
-      const hint = readText(raw.hint);
-      const takeaway = readText(raw.takeaway);
-      return prompt && hint && takeaway ? { mode: 'coach', rationale, prompt, hint, takeaway } : inferFallbackPresentation(pack, question);
+      const explanation = [
+        pack?.purpose ? `面试官想确认：${readText(pack.purpose)}` : '',
+        readText(pack?.explanation),
+        pack?.answerStructure ? `回答时可以这样组织：${readText(pack.answerStructure)}` : '',
+      ].filter(Boolean).join('\n\n');
+      return {
+        mode: 'insight',
+        rationale: '先理解题目考察点，再联系自己的真实经历。',
+        body: explanation || '先理解题目要确认的能力；联系真实经历和主动回想，放到后续自查与回答阶段。',
+      };
     }
     case 'example': {
       const scenario = readText(raw.scenario);
@@ -199,4 +277,22 @@ export function resolveLearningPresentation(pack: LearningPackage | null | undef
     default:
       return inferFallbackPresentation(pack, question);
   }
+}
+
+export function resolveLearningSurfacePlan(pack: LearningPackage | null | undefined, question: LearningQuestionContext = {}): { rationale: string; blocks: A2UIBlock[] } {
+  const presentation = resolveLearningPresentation(pack, question);
+  if (presentation.mode === 'composition') return { rationale: presentation.rationale, blocks: presentation.blocks };
+
+  const block: A2UIBlock = (() => {
+    switch (presentation.mode) {
+      case 'sequence': return { type: 'steps', title: '把判断变成处理顺序', items: presentation.items };
+      case 'relationships': return { type: 'relationship-map', title: '判断之间怎么相连', focus: presentation.focus, nodes: presentation.nodes, links: presentation.relationships, takeaway: presentation.takeaway };
+      case 'coach': return { type: 'coach', title: '先自己想一遍', prompt: presentation.prompt, hint: presentation.hint, takeaway: presentation.takeaway };
+      case 'example': return { type: 'example', title: '放进一个具体场景', scenario: presentation.scenario, reasoning: presentation.reasoning, takeaway: presentation.takeaway };
+      case 'contrast': return { type: 'contrast', title: '看清容易混淆的边界', leftLabel: presentation.leftLabel, leftBody: presentation.leftBody, rightLabel: presentation.rightLabel, rightBody: presentation.rightBody };
+      case 'checklist': return { type: 'checklist', title: '分清并列条件', items: presentation.items };
+      case 'insight': return { type: 'callout', title: '先抓住核心理解', body: presentation.body, tone: 'insight' };
+    }
+  })();
+  return { rationale: presentation.rationale, blocks: [block] };
 }

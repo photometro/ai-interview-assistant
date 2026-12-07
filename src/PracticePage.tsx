@@ -1,14 +1,31 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ArrowLeft, CheckCircle2, ChevronRight, ChevronUp, EyeOff, Heart, Lightbulb, LoaderCircle, RotateCcw, Send, Sparkles, Volume2 } from 'lucide-react';
 import { api, type A2UIBlock, type A2UISurface, type LearningPackage, type LearningPresentation, type LearningTutorMessage, type Question } from './lib/api';
-import { A2UISurfaceView, createA2UISurface } from './A2UIComponents';
-import { resolveLearningPresentation } from './lib/learningPresentation';
+import { A2UISurfaceView, createA2UISurface, createOfflineLearningSurface } from './A2UIComponents';
+import { resolveLearningPresentation, resolveLearningSurfacePlan } from './lib/learningPresentation';
 
 type Props = { bookId?: string; categoryId?: string; reviewMode?: boolean; configured: boolean; onBack: () => void; onToast: (message: string) => void; onDone: () => void };
 type Phase = 'learn' | 'recognize' | 'answer';
 type AnswerAnalysis = { covered: string[]; additions: string[]; structure: string; caution: string[] };
 type TutorThreadMessage = LearningTutorMessage & { modelContent?: string };
 type TutorThreadTurn = { question: TutorThreadMessage | null; answer: TutorThreadMessage | null };
+
+function tutorSurfaceKind(surface: A2UISurface | null): string {
+  if (!surface) return '结构化解释';
+  const component = surface.components.find((item) => item.component !== 'LearningSurface')?.component;
+  const labels: Record<string, string> = {
+    LearningCallout: '核心原理',
+    LearningSteps: '步骤推演',
+    LearningExample: '场景示例',
+    LearningContrast: '边界对照',
+    LearningChecklist: '判断清单',
+    LearningRelationshipMap: '关系图解',
+    LearningCoach: '主动思考',
+    LearningQuestion: '概念追问',
+    LearningPromptChoices: '继续探索',
+  };
+  return component ? labels[component] ?? '结构化解释' : '结构化解释';
+}
 
 export function PracticePage({ bookId, categoryId, reviewMode, configured, onBack, onToast, onDone }: Props) {
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -187,49 +204,21 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
   const inlineCoachInteraction = current ? Boolean(inlineCoachQuestions[current.id]) : false;
   const latestTutorAssistantMessage = [...currentTutorMessages].reverse().find((message) => message.role === 'assistant') ?? null;
   const presentation: LearningPresentation = resolveLearningPresentation(activePackage, current);
-  const primaryLearningBlock: A2UIBlock = (() => {
-    switch (presentation.mode) {
-      case 'sequence': return { type: 'steps', title: '把判断变成处理顺序', items: presentation.items };
-      case 'relationships': return { type: 'relationship-map', title: '判断之间怎么相连', focus: presentation.focus, nodes: presentation.nodes, links: presentation.relationships.filter((link) => link.from < presentation.nodes.length && link.to < presentation.nodes.length && link.from !== link.to), takeaway: presentation.takeaway };
-      case 'coach': return { type: 'coach', title: '先自己想一遍', prompt: presentation.prompt, hint: presentation.hint, takeaway: presentation.takeaway };
-      case 'example': return { type: 'example', title: '放进一个具体场景', scenario: presentation.scenario, reasoning: presentation.reasoning, takeaway: presentation.takeaway };
-      case 'contrast': return { type: 'contrast', title: '看清容易混淆的边界', leftLabel: presentation.leftLabel, leftBody: presentation.leftBody, rightLabel: presentation.rightLabel, rightBody: presentation.rightBody };
-      case 'checklist': return { type: 'checklist', title: '用这些条件检验理解', items: presentation.items };
-      case 'insight': return { type: 'callout', title: '先抓住核心理解', body: presentation.body, tone: 'insight' };
-    }
-  })();
-  const presentationTitles: Record<LearningPresentation['mode'], string> = {
-    sequence: '按顺序理解', relationships: '看清判断关系', coach: '主动回想', example: '用场景理解', contrast: '对照概念边界', checklist: '核验关键条件', insight: '抓住核心理解',
-  };
-  const a2uiLearningSurface = createA2UISurface(presentationTitles[presentation.mode], [primaryLearningBlock], `${current?.id ?? 'question'}-learning`, presentation.rationale);
+  const learningSurfacePlan = resolveLearningSurfacePlan(activePackage, current);
+  const a2uiLearningSurface = createA2UISurface('本题理解', learningSurfacePlan.blocks, `${current?.id ?? 'question'}-learning`, learningSurfacePlan.rationale);
   const a2uiTutorStartSurface = createA2UISurface('继续探索本题', [{
     type: 'prompt-choices',
     title: '选择一种方式继续理解',
     body: '',
     choices: [
-      { label: '换个简单说法', prompt: '请针对本题把核心内容换成更简单、少术语的说法，说明关键判断为什么成立；不要重复当前理解卡。' },
+      { label: '换个简单说法', prompt: '请用不超过 160 字、少术语的方式解释本题，帮我抓住关键判断为什么成立。沿用资料里的步骤数量，不要把现有步骤拆成新的编号；不要逐项复述理解卡，也不要扩写成清单。' },
       { label: '看一个实际例子', prompt: '请基于本题已有资料，构造一个具体但不引入无依据事实的例子，逐步说明它如何体现本题的关键判断。' },
-      { label: '讲清判断边界', prompt: '请结合本题说明关键判断在什么条件下成立、什么时候不适用，并用简短例子解释；不要向我提问或测验。' },
+      { label: '讲清判断边界', prompt: '请结合本题说明关键判断成立的条件、边界和不适用情况，优先用对照方式展示；资料没有给出的单位流程或规则要标为待核实，不要向我提问或测验。' },
     ],
   }], `${current?.id ?? 'question'}-tutor-start`);
   const referenceAnswer = current?.answer || activePackage?.suggestedAnswer || '';
   const hasDistinctMemoryCue = Boolean(activePackage?.memoryCue && !(presentation.mode === 'relationships' && presentation.takeaway.trim() === activePackage.memoryCue.trim()));
-  const offlineLearningPrompt = activePackage?.recallCheck?.prompt || (current?.type === 'experience'
-    ? '回想一次你亲自处理过的相关经历：当时发生了什么，你先做了什么？'
-    : '先不看答案，用自己的话说出这道题的核心判断和依据。');
-  const offlineLearningHint = activePackage?.recallCheck?.hint
-    || activePackage?.keyPoints?.slice(0, 2).join('；')
-    || (current?.sourceExcerpt ? `回到原资料，先找出与“${current.question}”直接相关的判断或条件。` : '先把题干中的核心概念逐个解释，再说明它们之间的关系。');
-  const packageOfflineChecks = (activePackage?.keyPoints ?? []).filter(Boolean).slice(0, 5);
-  const offlineSelfCheckItems = packageOfflineChecks.length
-    ? packageOfflineChecks
-    : current?.type === 'experience'
-      ? ['说明真实背景和自己的职责', '说清行动背后的判断', '用结果或复盘验证回答']
-      : ['先回答题目问的核心问题', '补充依据、条件或边界', '说出如何验证判断'];
-  const offlineLearningSurface = createA2UISurface('离线自学卡', [
-    { type: 'coach', title: '先自己回想', prompt: offlineLearningPrompt, hint: offlineLearningHint, takeaway: '先看懂判断依据；进入回答阶段写下自己的话后，再对照题库答案。' },
-    { type: 'checklist', title: '对照后自查', items: offlineSelfCheckItems },
-  ], `${current?.id ?? 'question'}-offline-learning`, '无需联网或调用 AI，使用本地题库内容完成主动回想和自我核对。');
+  const offlineLearningSurface = createOfflineLearningSurface({ id: current?.id, question: current?.question, answer: current?.answer, sourceExcerpt: current?.sourceExcerpt });
   const answerSelfCheck = current?.type === 'experience'
     ? ['讲的是自己真实参与的经历', '行动、判断和结果之间有关联']
     : current?.type === 'scenario'
@@ -327,7 +316,7 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
     if (currentQuestionIdRef.current === questionId) setTutorInput('');
     try {
       const result = await api.askLearningTutor(questionId, { messages: apiMessages, learningPackage: activePackage ?? undefined });
-      const assistantMessage: TutorThreadMessage = { role: 'assistant', content: result.reply, ...(result.surface ? { surface: result.surface } : {}) };
+      const assistantMessage: TutorThreadMessage = { role: 'assistant', content: result.reply, ...(result.surface ? { surface: result.surface } : {}), ...(result.surfaceOrigin ? { surfaceOrigin: result.surfaceOrigin } : {}) };
       setTutorMessagesByQuestion((messages) => ({ ...messages, [questionId]: [...nextMessages, assistantMessage].slice(-20) }));
       if (currentQuestionIdRef.current === questionId) setTutorInput('');
       return true;
@@ -529,13 +518,14 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
         {phase === 'learn' && <section className="practice-stage-body practice-learning-body" aria-label="理解题目">
           {activePackage
             ? <>
-              <A2UISurfaceView surface={a2uiLearningSurface} className="practice-learning-surface" onCoachPrompt={configured ? selectLearningCoachPrompt : undefined} coachDisabled={!configured} coachBusy={currentTutorBusy}/>
+              <A2UISurfaceView surface={a2uiLearningSurface} className="practice-learning-surface" hideHeader onCoachPrompt={configured ? selectLearningCoachPrompt : undefined} coachDisabled={!configured} coachBusy={currentTutorBusy}/>
             </>
             : !configured
               ? <>
                 <A2UISurfaceView surface={offlineLearningSurface} className="practice-learning-surface"/>
               </>
-            : <article className={`practice-learning-pending${currentPackageError ? ' is-error' : ''}`} role={currentPackageError ? 'alert' : 'status'} aria-live="polite">
+            : <>
+              <article className={`practice-learning-pending${currentPackageError ? ' is-error' : ''}`} role={currentPackageError ? 'alert' : 'status'} aria-live="polite">
               <span className="practice-learning-pending-mark">{currentPackageError ? <AlertCircle size={19}/> : packageGenerating || preparationStatus === 'processing' ? <LoaderCircle size={19} className="spin"/> : <Sparkles size={19}/>}</span>
               <div className="practice-learning-pending-copy">
                 <small>{currentPackageError ? '本题学习内容' : 'AI 理解卡'}</small>
@@ -552,19 +542,21 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
                 {currentPackageError && configured && <button type="button" className="practice-learning-retry" onClick={() => void generatePackage()} disabled={packageBusy}>{packageBusy ? '正在重试…' : '重新生成理解过程'}</button>}
                 {!activePackage && configured && !currentPackageError && !packageGenerating && preparationStatus !== 'queued' && preparationStatus !== 'processing' && <button type="button" className="practice-learning-retry" onClick={() => void generatePackage()} disabled={packageBusy}>{packageBusy ? '正在生成…' : '生成理解过程'}</button>}
               </div>
-            </article>}
+              </article>
+              <A2UISurfaceView surface={offlineLearningSurface} className="practice-learning-surface practice-learning-fallback-surface"/>
+            </>}
           {inlineCoachInteraction && activeCoachPrompt && <form className="practice-inline-coach-form" onSubmit={(event) => { event.preventDefault(); void submitCoachAnswer(tutorInput, activeCoachPrompt); }}>
             <label htmlFor="practice-coach-answer">先用自己的话回应教练问题</label>
             <textarea id="practice-coach-answer" ref={learnCoachTextareaRef} value={tutorInput} onChange={(event) => setTutorInput(event.target.value)} rows={3} placeholder="写下你的判断或真实经历，先不看参考答案。"/>
             <button type="submit" disabled={!configured || !tutorInput.trim() || currentTutorBusy}>{currentTutorBusy ? <><LoaderCircle size={15} className="spin"/> AI 正在反馈</> : <><Send size={14}/> 让 AI 帮我检查理解</>}</button>
           </form>}
           {inlineCoachInteraction && currentTutorError && <p className="practice-inline-coach-error" role="alert">{currentTutorError}</p>}
-          {inlineCoachInteraction && !activeCoachPrompt && latestTutorAssistantMessage && <article className="practice-inline-coach-reply"><span>AI 教练反馈</span><p>{latestTutorAssistantMessage.content}</p>{latestTutorAssistantMessage.surface && <A2UISurfaceView surface={latestTutorAssistantMessage.surface} onCoachPrompt={selectLearningCoachPrompt} onPromptChoice={chooseTutorPrompt} coachDisabled={!configured} coachBusy={currentTutorBusy}/>}</article>}
+          {inlineCoachInteraction && !activeCoachPrompt && latestTutorAssistantMessage && <article className="practice-inline-coach-reply"><span>AI 教练反馈</span><p>{latestTutorAssistantMessage.content}</p>{latestTutorAssistantMessage.surface && <A2UISurfaceView surface={latestTutorAssistantMessage.surface} hideHeader onCoachPrompt={selectLearningCoachPrompt} onPromptChoice={chooseTutorPrompt} coachDisabled={!configured} coachBusy={currentTutorBusy}/>}</article>}
           {currentPackageDraft && <div className="practice-package-review" role="region" aria-label="AI 练习包草稿">
             <div><b><Sparkles size={15}/> AI 练习内容待核对</b><p>本轮可以先用；确认答案和事实后保存，之后练习可直接复用。</p></div>
             <div className="practice-package-actions"><button type="button" className="practice-package-save" onClick={() => void savePackageDraft()} disabled={packageBusy}>{packageBusy ? '保存中…' : '核对并保存'}</button><button type="button" className="practice-package-discard" onClick={() => { if (current) { setPackageDrafts((drafts) => { const next = { ...drafts }; delete next[current.id]; return next; }); setPackageDismissed((items) => ({ ...items, [current.id]: true })); } }} disabled={packageBusy}>丢弃草稿</button></div>
           </div>}
-          {!configured && <p className="practice-offline-note" role="status">本地模式 · 理解卡、自测与答案核对仍可使用；AI 对话未启用。</p>}
+          {!configured && <p className="practice-offline-note" role="status">本地模式 · 题库资料与后续自查仍可使用；AI 理解与追问未启用。</p>}
         </section>}
 
         {phase === 'recognize' && <section className="practice-stage-body" aria-label="检验理解">
@@ -639,11 +631,11 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
           <button type="button" onClick={() => void generatePackage()} disabled={packageBusy || !configured}>{packageBusy ? '正在重试…' : '重试生成'}</button>
         </div>}
 
-        {current && configured && <section id="practice-expansion-shell" className={`practice-expansion-shell ${expansionOpen ? 'is-expanded' : ''}`} aria-label="本题 AI 对话">
+        {phase === 'learn' && current && configured && <section id="practice-expansion-shell" className={`practice-expansion-shell ${expansionOpen ? 'is-expanded' : ''}`} aria-label="本题 AI 补充讲解">
           <button type="button" className="practice-expansion-trigger" onClick={() => setExpansionOpen((open) => !open)} aria-controls="practice-expansion-shell" aria-expanded={expansionOpen}>
             <span className="practice-expansion-mark">{currentTutorBusy ? <LoaderCircle size={17} className="spin"/> : <Sparkles size={17}/>}</span>
-               <span className="practice-expansion-copy"><strong>AI 对话</strong><small>围绕本题继续提问、换说法或看例子</small></span>
-             <span className="practice-expansion-open">{expansionOpen ? '收起' : '继续问本题'} {expansionOpen ? <ChevronUp size={17}/> : <ChevronRight size={17}/>}</span>
+               <span className="practice-expansion-copy"><strong>AI 补充讲解</strong></span>
+             <span className="practice-expansion-open">{expansionOpen ? '收起' : '展开'} {expansionOpen ? <ChevronUp size={17}/> : <ChevronRight size={17}/>}</span>
           </button>
           {expansionOpen && <div ref={expansionPanelRef} className="practice-expansion-inline">
             <div className="practice-expansion-scroll">
@@ -654,20 +646,21 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
                 const messageSurface = assistant
                   ? assistant.surface ?? createA2UISurface('AI 的解释', [{ type: 'callout', title: '核心说明', body: assistant.content, tone: 'insight' }], `${current.id}-tutor-reply-${turnIndex}`)
                   : null;
+                const surfaceKind = tutorSurfaceKind(messageSurface);
                 const isLatestTurn = turnIndex === tutorTurns.length - 1;
                 return <article className="practice-ai-tutor-turn" key={`${turnIndex}-${turn.question?.content ?? ''}-${assistant?.content ?? ''}`}>
                   <span className="practice-ai-tutor-turn-index" aria-label={`第 ${turnIndex + 1} 轮`}>{String(turnIndex + 1).padStart(2, '0')}</span>
                   <div className="practice-ai-tutor-turn-content">
                     {turn.question && <div className="practice-ai-tutor-turn-question"><b>你问</b><p>{turn.question.content}</p></div>}
                     {assistant && messageSurface && (isLatestTurn
-                      ? <div className="practice-ai-tutor-turn-answer"><span>AI 回答</span><A2UISurfaceView surface={messageSurface} className="a2ui-expansion-surface" onCoachPrompt={selectExpansionCoachPrompt} onPromptChoice={chooseTutorPrompt} coachDisabled={!configured} coachBusy={currentTutorBusy}/></div>
-                      : <details className="practice-ai-tutor-previous-surface" open><summary><span>第 {turnIndex + 1} 轮 · AI 回答</span><small/></summary><A2UISurfaceView surface={messageSurface} className="a2ui-expansion-surface" coachDisabled/></details>)}
+                      ? <div className="practice-ai-tutor-turn-answer"><div className="practice-ai-tutor-answer-kind"><span><Sparkles size={12}/>{assistant.surfaceOrigin === 'local-fallback' ? '资料兜底' : 'AI 选用'}</span><b>{surfaceKind}</b></div><A2UISurfaceView surface={messageSurface} className="a2ui-expansion-surface" hideHeader onCoachPrompt={selectExpansionCoachPrompt} onPromptChoice={chooseTutorPrompt} coachDisabled={!configured} coachBusy={currentTutorBusy}/></div>
+                      : <details className="practice-ai-tutor-previous-surface" open><summary><span className="practice-ai-tutor-answer-kind"><span><Sparkles size={12}/>{assistant.surfaceOrigin === 'local-fallback' ? '资料兜底' : 'AI 选用'}</span><b>{surfaceKind}</b></span><small/></summary><A2UISurfaceView surface={messageSurface} className="a2ui-expansion-surface" hideHeader coachDisabled/></details>)}
                     {!assistant && currentTutorBusy && isLatestTurn && <div className="practice-ai-tutor-turn-pending" role="status"><Sparkles size={14}/><span>AI 正在结合本题资料组织回答…</span></div>}
                   </div>
                 </article>;
               })}
             </section>}
-            <A2UISurfaceView surface={a2uiTutorStartSurface} className="a2ui-expansion-surface a2ui-expansion-start" onPromptChoice={chooseTutorPrompt} coachDisabled={!configured} coachBusy={currentTutorBusy}/>
+            <A2UISurfaceView surface={a2uiTutorStartSurface} className="a2ui-expansion-surface a2ui-expansion-start" hideHeader onPromptChoice={chooseTutorPrompt} coachDisabled={!configured} coachBusy={currentTutorBusy}/>
             {currentTutorError && <p className="practice-ai-tutor-error" role="alert">{currentTutorError} 可保留问题后重试。</p>}
             </div>
             {configured && <form className={`practice-ai-tutor-form practice-expansion-composer ${activeCoachPrompt ? 'is-answering' : ''}`} onSubmit={(event) => { event.preventDefault(); if (activeCoachPrompt) submitCoachAnswer(tutorInput, activeCoachPrompt); else void askTutor(); }}>
@@ -682,7 +675,7 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
       </main>
 
       <footer className={`practice-dock practice-dock-${phase} ${revealed ? 'reference-is-open' : ''}`}>
-        {phase === 'learn' && <button type="button" className="practice-primary-next" onClick={() => advancePhaseQuestion('recognize')}>继续 <span>→</span></button>}
+        {phase === 'learn' && <button type="button" className="practice-primary-next" onClick={() => advancePhaseQuestion('recognize')}>{index + 1 < questions.length ? '下一题' : '完成理解，开始自查'} <span>→</span></button>}
         {phase === 'recognize' && activePackage?.quiz && <div className="practice-phase-actions">
           <button type="button" className="practice-primary-next" onClick={() => advancePhaseQuestion('answer')} disabled={!recognitionReady}>{!recognitionReady ? '先选择一个答案' : index + 1 < questions.length ? '完成选择，继续' : '完成选择，开始回答'} <span>→</span></button>
         </div>}

@@ -1,9 +1,13 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { A2uiSurface, createComponentImplementation, type ReactCatalogComponent } from '@a2ui/react';
+import { Catalog, MessageProcessor, type ActionPayload } from '@a2ui/web_core';
+import { CommonSchemas } from '@a2ui/web_core/v1_0';
+import { z } from 'zod3';
 import { Check, ChevronRight, CircleHelp, Lightbulb, Sparkles } from 'lucide-react';
 import type { A2UIBlock, A2UIComponent, A2UISurface } from './lib/api';
-import { createA2UISurface } from './lib/a2ui';
+import { A2UI_LEARNING_CATALOG_ID, createA2UISurface, createOfflineLearningSurface } from './lib/a2ui';
 
-export { createA2UISurface };
+export { createA2UISurface, createOfflineLearningSurface };
 
 type CoachPrompt = (prompt: string) => void;
 type PromptChoice = (prompt: string, label: string) => void;
@@ -34,7 +38,7 @@ function Block({ block, onCoachPrompt, onPromptChoice, coachDisabled, coachBusy 
       </li>)}</ol></section>;
     case 'example':
       return <article className="a2ui-block a2ui-block-example"><div className="a2ui-block-heading"><Sparkles size={15}/><b>{block.title}</b></div>
-        <div><small>场景</small><p>{block.scenario}</p></div><div><small>判断过程</small><p>{block.reasoning}</p></div>{block.takeaway && <footer><b>带回本题</b><span>{block.takeaway}</span></footer>}
+        <div className="a2ui-example-scene"><small>场景</small><p>{block.scenario}</p></div><div className="a2ui-example-reasoning"><small>判断过程</small><p>{block.reasoning}</p></div>{block.takeaway && <footer><b>带回本题</b><span>{block.takeaway}</span></footer>}
       </article>;
     case 'contrast':
       return <section className="a2ui-block a2ui-block-contrast"><h3>{block.title}</h3><div className="a2ui-contrast-columns"><article><b>{block.leftLabel}</b><p>{block.leftBody}</p></article><article><b>{block.rightLabel}</b><p>{block.rightBody}</p></article></div></section>;
@@ -90,18 +94,136 @@ function blockFromComponent(component: Exclude<A2UIComponent, { component: 'Lear
   }
 }
 
-export function A2UISurfaceView({ surface, className = '', onCoachPrompt, onPromptChoice, coachDisabled = false, coachBusy = false }: { surface: A2UISurface; className?: string; onCoachPrompt?: CoachPrompt; onPromptChoice?: PromptChoice; coachDisabled?: boolean; coachBusy?: boolean }) {
-  const components = surface.createSurface.components;
-  const root = components.find((component) => component.id === 'root');
-  const componentById = new Map(components.map((component) => [component.id, component]));
-  if (!root || root.component !== 'LearningSurface') return null;
-  return <section className={`a2ui-surface ${className}`} aria-label={root.title} data-a2ui-version={surface.version} data-a2ui-surface={surface.createSurface.surfaceId} data-a2ui-catalog={surface.createSurface.catalogId}>
-    <h2>{root.title}</h2>
-    {root.description && <p className="a2ui-surface-description">{root.description}</p>}
-    <div className="a2ui-surface-blocks">{root.children.map((id) => {
-      const component = componentById.get(id);
-      if (!component || component.component === 'LearningSurface') return null;
-      return <Block block={blockFromComponent(component)} key={id} onCoachPrompt={onCoachPrompt} onPromptChoice={onPromptChoice} coachDisabled={coachDisabled} coachBusy={coachBusy}/>;
-    })}</div>
+const dynamicText = CommonSchemas.DynamicString;
+const stepSchema = z.object({ title: dynamicText, body: dynamicText, reason: dynamicText.optional(), signal: dynamicText.optional() });
+const nodeSchema = z.object({ title: dynamicText, body: dynamicText });
+const linkSchema = z.object({ from: z.number().int(), to: z.number().int(), label: dynamicText, reason: dynamicText.optional() });
+const actionSchema = CommonSchemas.Action.optional();
+
+const StackApi = { name: 'LearningStack', schema: z.object({ children: CommonSchemas.ChildList }) };
+const CalloutApi = { name: 'LearningCallout', schema: z.object({ title: dynamicText, body: dynamicText, tone: z.enum(['insight', 'caution', 'practice']).optional() }) };
+const StepsApi = { name: 'LearningSteps', schema: z.object({ title: dynamicText, items: z.array(stepSchema) }) };
+const ExampleApi = { name: 'LearningExample', schema: z.object({ title: dynamicText, scenario: dynamicText, reasoning: dynamicText, takeaway: dynamicText.optional() }) };
+const ContrastApi = { name: 'LearningContrast', schema: z.object({ title: dynamicText, leftLabel: dynamicText, leftBody: dynamicText, rightLabel: dynamicText, rightBody: dynamicText }) };
+const ChecklistApi = { name: 'LearningChecklist', schema: z.object({ title: dynamicText, items: z.array(dynamicText) }) };
+const QuestionApi = { name: 'LearningQuestion', schema: z.object({ title: dynamicText, body: dynamicText, intent: dynamicText.optional(), action: actionSchema }) };
+const ChoiceApi = { name: 'LearningPromptChoices', schema: z.object({
+  title: dynamicText,
+  body: dynamicText,
+  choices: z.array(z.object({ label: dynamicText, prompt: dynamicText, action: actionSchema })),
+}) };
+const RelationshipMapApi = { name: 'LearningRelationshipMap', schema: z.object({
+  title: dynamicText,
+  focus: dynamicText,
+  nodes: z.array(nodeSchema),
+  links: z.array(linkSchema),
+  takeaway: dynamicText,
+}) };
+const CoachApi = { name: 'LearningCoach', schema: z.object({ title: dynamicText, prompt: dynamicText, hint: dynamicText, takeaway: dynamicText.optional(), action: actionSchema }) };
+
+const stackImplementation = createComponentImplementation(StackApi, ({ props, buildChild }) => (
+  <div className="a2ui-surface-blocks">{Array.isArray(props.children) ? props.children.map((child) => buildChild(typeof child === 'string' ? child : child.id)) : null}</div>
+));
+const calloutImplementation = createComponentImplementation(CalloutApi, ({ props }) => <Block block={{ type: 'callout', title: props.title ?? '', body: props.body ?? '', tone: props.tone }} />);
+const stepsImplementation = createComponentImplementation(StepsApi, ({ props }) => <Block block={{ type: 'steps', title: props.title ?? '', items: props.items.map((item) => ({ title: item.title ?? '', body: item.body ?? '', ...(item.reason ? { reason: item.reason } : {}), ...(item.signal ? { signal: item.signal } : {}) })) }} />);
+const exampleImplementation = createComponentImplementation(ExampleApi, ({ props }) => <Block block={{ type: 'example', title: props.title ?? '', scenario: props.scenario ?? '', reasoning: props.reasoning ?? '', ...(props.takeaway ? { takeaway: props.takeaway } : {}) }} />);
+const contrastImplementation = createComponentImplementation(ContrastApi, ({ props }) => <Block block={{ type: 'contrast', title: props.title ?? '', leftLabel: props.leftLabel ?? '', leftBody: props.leftBody ?? '', rightLabel: props.rightLabel ?? '', rightBody: props.rightBody ?? '' }} />);
+const checklistImplementation = createComponentImplementation(ChecklistApi, ({ props }) => <Block block={{ type: 'checklist', title: props.title ?? '', items: props.items.map((item) => item ?? '') }} />);
+const questionImplementation = createComponentImplementation(QuestionApi, ({ props }) => <Block block={{ type: 'question', title: props.title ?? '', body: props.body ?? '', ...(props.intent ? { intent: props.intent } : {}) }} onCoachPrompt={() => { void props.action?.(); }} />);
+const choiceImplementation = createComponentImplementation(ChoiceApi, ({ props }) => (
+  <article className="a2ui-block a2ui-block-prompt-choices">
+    <div className="a2ui-block-heading"><b>{props.title}</b></div>
+    {props.body && <p>{props.body}</p>}
+    <div className="a2ui-prompt-choice-list" role="group" aria-label={props.title}>
+      {props.choices.map((choice, index) => <button type="button" key={`${index}-${choice.label}`} onClick={() => { void choice.action?.(); }} disabled={!choice.action}>
+        <span>{choice.label}</span><ChevronRight size={14}/>
+      </button>)}
+    </div>
+  </article>
+));
+const relationshipMapImplementation = createComponentImplementation(RelationshipMapApi, ({ props }) => (
+  <Block block={{ type: 'relationship-map', title: props.title ?? '', focus: props.focus ?? '', nodes: props.nodes.map((node) => ({ title: node.title ?? '', body: node.body ?? '' })), links: props.links.map((link) => ({ from: link.from, to: link.to, label: link.label ?? '', ...(link.reason ? { reason: link.reason } : {}) })), takeaway: props.takeaway ?? '' }} />
+));
+const coachImplementation = createComponentImplementation(CoachApi, ({ props }) => (
+  <Block block={{ type: 'coach', title: props.title ?? '', prompt: props.prompt ?? '', hint: props.hint ?? '', ...(props.takeaway ? { takeaway: props.takeaway } : {}) }} onCoachPrompt={() => { void props.action?.(); }} coachDisabled={!props.action}/>
+));
+
+const learningCatalog = new Catalog<ReactCatalogComponent>(
+  A2UI_LEARNING_CATALOG_ID,
+  '1.0',
+  [stackImplementation, calloutImplementation, stepsImplementation, exampleImplementation, contrastImplementation, checklistImplementation, questionImplementation, choiceImplementation, relationshipMapImplementation, coachImplementation],
+  [],
+  { instructions: '受限的面试学习组件目录。只渲染文本与已审核的组件，不接受 HTML、CSS 或脚本。理解阶段只显示解释组件。' },
+);
+
+function actionEvent(name: string, context: Record<string, string>) {
+  return { event: { name, context } };
+}
+
+function toA2UI1Message(surface: A2UISurface, hasCoachHandler: boolean, hasChoiceHandler: boolean) {
+  const root = surface.components.find((component) => component.id === 'root' && component.component === 'LearningSurface');
+  if (!root || root.component !== 'LearningSurface') throw new Error('学习组件缺少有效根节点。');
+  const byId = new Map(surface.components.map((component) => [component.id, component]));
+  const components: Array<Record<string, unknown>> = [{ id: 'root', component: 'LearningStack', children: root.children }];
+
+  for (const id of root.children) {
+    const component = byId.get(id);
+    if (!component || component.component === 'LearningSurface') continue;
+    const { id: componentId, component: componentName, ...properties } = component;
+    const wireComponent: Record<string, unknown> = { id: componentId, component: componentName, ...properties };
+    if (componentName === 'LearningQuestion' && hasCoachHandler) wireComponent.action = actionEvent('learningCoachPrompt', { prompt: component.body });
+    if (componentName === 'LearningCoach' && hasCoachHandler) wireComponent.action = actionEvent('learningCoachPrompt', { prompt: component.prompt });
+    if (componentName === 'LearningPromptChoices') {
+      wireComponent.choices = component.choices.map((choice) => ({
+        ...choice,
+        ...(hasChoiceHandler ? { action: actionEvent('learningPromptChoice', { prompt: choice.prompt, label: choice.label }) } : {}),
+      }));
+    }
+    components.push(wireComponent);
+  }
+
+  return {
+    version: '1.0' as const,
+    createSurface: {
+      surfaceId: surface.surfaceId,
+      catalogId: surface.catalogId,
+      dataModel: {},
+      components: JSON.parse(JSON.stringify(components)) as Array<Record<string, unknown>>,
+    },
+  };
+}
+
+function renderManualFallback(surface: A2UISurface, onCoachPrompt?: CoachPrompt, onPromptChoice?: PromptChoice, coachDisabled = false, coachBusy = false) {
+  const root = surface.components.find((component) => component.id === 'root');
+  if (!root || root.component !== 'LearningSurface') return <p role="alert">本题理解卡暂时无法显示。</p>;
+  const byId = new Map(surface.components.map((component) => [component.id, component]));
+  return <div className="a2ui-surface-blocks" data-a2ui-fallback="true">{root.children.map((id) => {
+    const component = byId.get(id);
+    return component && component.component !== 'LearningSurface'
+      ? <Block key={id} block={blockFromComponent(component)} onCoachPrompt={onCoachPrompt} onPromptChoice={onPromptChoice} coachDisabled={coachDisabled} coachBusy={coachBusy}/>
+      : null;
+  })}</div>;
+}
+
+export function A2UISurfaceView({ surface, className = '', onCoachPrompt, onPromptChoice, coachDisabled = false, coachBusy = false, hideHeader = false }: { surface: A2UISurface; className?: string; onCoachPrompt?: CoachPrompt; onPromptChoice?: PromptChoice; coachDisabled?: boolean; coachBusy?: boolean; hideHeader?: boolean }) {
+  const runtime = useMemo(() => {
+    const processor = new MessageProcessor<ReactCatalogComponent>([learningCatalog], (action: ActionPayload) => {
+      const context = action.context ?? {};
+      if (action.name === 'learningCoachPrompt') onCoachPrompt?.(String(context.prompt ?? ''));
+      if (action.name === 'learningPromptChoice') onPromptChoice?.(String(context.prompt ?? ''), String(context.label ?? ''));
+    }, { version: '1.0', reportErrorsOnly: true });
+    const errors = processor.processMessagesWithErrors([toA2UI1Message(surface, Boolean(onCoachPrompt), Boolean(onPromptChoice))]);
+    const model = processor.model.surfacesMap.get(surface.surfaceId) ?? null;
+    return { model: errors.length ? null : model, errors };
+  }, [surface, onCoachPrompt, onPromptChoice]);
+
+  return <section className={`a2ui-surface ${className}`} aria-label={surface.title} data-a2ui-version="1.0" data-a2ui-surface={surface.surfaceId} data-a2ui-catalog={surface.catalogId}>
+    {!hideHeader && <>
+      <h2>{surface.title}</h2>
+      {surface.description && <p className="a2ui-surface-description">{surface.description}</p>}
+    </>}
+    {runtime.model
+      ? <A2uiSurface key={surface.surfaceId} surface={runtime.model}/>
+      : renderManualFallback(surface, onCoachPrompt, onPromptChoice, coachDisabled, coachBusy)}
   </section>;
 }

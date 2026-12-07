@@ -1,10 +1,45 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, BookOpen, BookOpenCheck, CalendarCheck2, Check, ChevronDown, ChevronRight, CircleHelp, Heart, Layers3, Pencil, Plus, Search, Sparkles, Target, Trash2, UploadCloud, X, Coins, LoaderCircle } from 'lucide-react';
+import { ArrowLeft, BookOpen, BookOpenCheck, BookText, BriefcaseBusiness, CalendarCheck2, Check, ChevronDown, ChevronRight, CircleHelp, Cloud, Code2, Cpu, Database, FileQuestion, GitBranch, Heart, Layers3, Lightbulb, LoaderCircle, MessagesSquare, MonitorCog, Network, PanelsTopLeft, Pencil, Plus, Puzzle, Search, Server, ShieldCheck, Sparkles, Target, Trash2, UploadCloud, Workflow, Wrench, X, Coins } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { api, type AIUsage, type Book, type Dashboard, type Question } from './lib/api';
 import { DEFAULT_PROFILE, type UserProfile } from './lib/profile';
 
-type Props = { book: Book | null; stats: Dashboard['stats']; practiceDays: string[]; profile: UserProfile; onProfileChange: (profile: UserProfile) => Promise<UserProfile>; onLocalNavigationChange: (hasLocalBack: boolean) => void; onImport: () => void; onRefresh: () => void; onToast: (message: string) => void };
+type Props = { book: Book | null; books: Book[]; stats: Dashboard['stats']; practiceDays: string[]; profile: UserProfile; onProfileChange: (profile: UserProfile) => Promise<UserProfile>; onSelectBook: (bookId: string) => Promise<boolean>; onLocalNavigationChange: (hasLocalBack: boolean) => void; onImport: () => void; onRefresh: () => void; onToast: (message: string) => void };
 const quickFilters = ['全部', '未练习', '需巩固', '待回顾', '已掌握', '收藏'];
+
+const categoryIconRules: Array<{ terms: string[]; icon: LucideIcon }> = [
+  { terms: ['windows', '操作系统', '系统维护', '桌面', '电脑'], icon: MonitorCog },
+  { terms: ['网络', 'dns', 'tcp', '路由'], icon: Network },
+  { terms: ['硬件', '外设', '设备', '键鼠'], icon: Cpu },
+  { terms: ['安全', '权限', '隐私', '风险'], icon: ShieldCheck },
+  { terms: ['服务', '沟通', '投诉', '客户'], icon: MessagesSquare },
+  { terms: ['场景', '经验', '行为面试'], icon: BriefcaseBusiness },
+  { terms: ['实战', '综合', '流程', '排查'], icon: Workflow },
+  { terms: ['数据库', '存储', '数据'], icon: Database },
+  { terms: ['云', '部署', '服务器'], icon: Cloud },
+  { terms: ['代码', '编程', '前端', '后端'], icon: Code2 },
+  { terms: ['重点复习', '重点题', '高频', '常考'], icon: Target },
+  { terms: ['运维'], icon: MonitorCog },
+  { terms: ['基础', '原理', '面试'], icon: BookText },
+];
+const fallbackCategoryIcons: LucideIcon[] = [Puzzle, Lightbulb, Server, GitBranch, PanelsTopLeft, Wrench, FileQuestion, Layers3, CircleHelp];
+
+function iconForCategory(name: string, index: number, usedIcons?: Set<LucideIcon>): LucideIcon {
+  const normalized = name.toLocaleLowerCase();
+  const matched = categoryIconRules.find(rule => rule.terms.some(term => normalized.includes(term)));
+  if (matched && (!usedIcons || !usedIcons.has(matched.icon))) { usedIcons?.add(matched.icon); return matched.icon; }
+  const hash = [...normalized].reduce((value, character) => (value * 31 + character.codePointAt(0)!) >>> 0, 7);
+  const fallback = fallbackCategoryIcons[(hash + index) % fallbackCategoryIcons.length];
+  const uniqueFallback = usedIcons ? fallbackCategoryIcons.slice((hash + index) % fallbackCategoryIcons.length).concat(fallbackCategoryIcons.slice(0, (hash + index) % fallbackCategoryIcons.length)).find(icon => !usedIcons.has(icon)) : null;
+  const icon = uniqueFallback ?? fallback;
+  usedIcons?.add(icon);
+  return icon;
+}
+
+function readableSourceName(source?: string): string {
+  const cleaned = source?.replace(/\.[a-z\d]{1,8}$/i, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned || '复习资料';
+}
 
 function makeAvatarDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -31,9 +66,13 @@ function makeAvatarDataUrl(file: File): Promise<string> {
   });
 }
 
-export function LibraryPage({ book, stats, practiceDays, profile, onProfileChange, onLocalNavigationChange, onImport, onRefresh, onToast }: Props) {
+export function LibraryPage({ book, books, stats, practiceDays, profile, onProfileChange, onSelectBook, onLocalNavigationChange, onImport, onRefresh, onToast }: Props) {
   const [questions, setQuestions] = useState<Question[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
+  const [viewMode, setViewMode] = useState<'books' | 'categories'>('books');
+  const [bookSearch, setBookSearch] = useState('');
+  const [bookLoading, setBookLoading] = useState(false);
+  const [selectingBookId, setSelectingBookId] = useState<string | null>(null);
   const [selected, setSelected] = useState('全部');
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [categoryForNew, setCategoryForNew] = useState('');
@@ -59,11 +98,19 @@ export function LibraryPage({ book, stats, practiceDays, profile, onProfileChang
     setActiveCategory(null);
     setSelected('全部');
     setSearch('');
-    void reload().catch(error => onToast(error.message));
+    if (!book) { setQuestions([]); setCategories([]); setBookLoading(false); return; }
+    let alive = true;
+    setBookLoading(true);
+    void api.getBook(book.id).then(data => {
+      if (!alive) return;
+      setQuestions(data.questions);
+      setCategories(data.categories.map(category => category.title));
+    }).catch(error => { if (alive) onToast(error instanceof Error ? error.message : '题本内容读取失败。'); }).finally(() => { if (alive) setBookLoading(false); });
+    return () => { alive = false; };
   }, [book?.id]);
-  useEffect(() => { onLocalNavigationChange(activeCategory !== null); }, [activeCategory, onLocalNavigationChange]);
+  useEffect(() => { onLocalNavigationChange(viewMode !== 'books' || activeCategory !== null); }, [viewMode, activeCategory, onLocalNavigationChange]);
   useEffect(() => { setNameDraft(profile.name); }, [profile.name]);
-  useEffect(() => { window.scrollTo({ top: 0, behavior: 'smooth' }); }, [activeCategory]);
+  useEffect(() => { window.scrollTo({ top: 0, behavior: 'smooth' }); }, [viewMode, activeCategory]);
   useEffect(() => { let alive = true; setAIUsageLoading(true); void api.getAIUsage(aiUsagePeriod).then(value => alive && setAIUsage(value)).catch(error => { if (alive) onToast(error instanceof Error ? error.message : 'AI 用量暂时无法读取。'); }).finally(() => alive && setAIUsageLoading(false)); return () => { alive = false; }; }, [aiUsagePeriod]);
 
   const counts = useMemo(() => ({
@@ -84,6 +131,16 @@ export function LibraryPage({ book, stats, practiceDays, profile, onProfileChang
     if (questions.some(question => !question.category) && !names.includes('未分类')) names.push('未分类');
     return names;
   }, [categories, questions]);
+  const categoryIconsByName = useMemo(() => {
+    const usedIcons = new Set<LucideIcon>();
+    const assignments = new Map<string, LucideIcon>();
+    categoryNames.forEach((name, index) => assignments.set(name, iconForCategory(name, index, usedIcons)));
+    return assignments;
+  }, [categoryNames]);
+  const visibleBooks = useMemo(() => {
+    const term = bookSearch.trim().toLocaleLowerCase();
+    return books.filter(candidate => !term || [candidate.title, candidate.description, candidate.sourceName, candidate.source_name].some(value => value?.toLocaleLowerCase().includes(term)));
+  }, [books, bookSearch]);
 
   const weekActivity = useMemo(() => {
     const today = new Date();
@@ -98,6 +155,22 @@ export function LibraryPage({ book, stats, practiceDays, profile, onProfileChang
     });
   }, [practiceDays]);
   const questionsInCategory = activeCategory ? questions.filter(question => (question.category || '未分类') === activeCategory) : [];
+
+  const openBook = async (bookId: string) => {
+    setSelectingBookId(bookId);
+    try {
+      const selectedSuccessfully = await onSelectBook(bookId);
+      if (!selectedSuccessfully) return;
+      setActiveCategory(null);
+      setSelected('全部');
+      setSearch('');
+      setViewMode('categories');
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : '题本暂时无法打开，请重试。');
+    } finally {
+      setSelectingBookId(null);
+    }
+  };
 
   const filtered = useMemo(() => questions.filter(question => {
     const matchesCategory = activeCategory !== null && (question.category || '未分类') === activeCategory;
@@ -168,12 +241,15 @@ export function LibraryPage({ book, stats, practiceDays, profile, onProfileChang
     }
   };
 
-  return <div className={`page-stack library-page ${activeCategory ? 'is-category-detail' : ''}`}>
-    <header className={`library-page-head ${activeCategory ? 'library-category-detail-head' : ''}`}>
+  return <div className={`page-stack library-page ${viewMode === 'categories' ? 'is-book-detail' : ''} ${activeCategory ? 'is-category-detail' : ''}`}>
+    <header className={`library-page-head ${activeCategory ? 'library-category-detail-head' : viewMode === 'categories' ? 'library-book-detail-head' : ''}`}>
       {activeCategory ? <>
         <button type="button" className="library-back-action" onClick={() => { setActiveCategory(null); setSelected('全部'); setSearch(''); }}><ArrowLeft size={16}/> 返回按分类浏览</button>
         <div className="library-detail-title"><span className="library-page-kicker">{book?.title ?? '我的'}</span><h1>{activeCategory}</h1><p>{questionsInCategory.length} 道题 · 在本分类中查找和整理</p></div>
         <button className="button button-secondary library-detail-add" onClick={() => { setCategoryForNew(activeCategory); setAdding(true); }}><Plus size={15}/> 新增题目</button>
+      </> : viewMode === 'categories' ? <>
+        <button type="button" className="library-back-action" onClick={() => { setViewMode('books'); setActiveCategory(null); }}><ArrowLeft size={16}/> 返回我的题本</button>
+        <div className="library-detail-title"><span className="library-page-kicker">当前复习方向</span><h1>{book?.title ?? '题本分类'}</h1><p>{categoryNames.length} 个分类 · {questions.length} 道题，选择一个分类继续</p></div>
       </> : <>
         <div className="library-profile-avatar-wrap">
           <button type="button" className="library-profile-avatar-action" onClick={() => avatarInputRef.current?.click()} aria-label="选择头像">
@@ -189,18 +265,34 @@ export function LibraryPage({ book, stats, practiceDays, profile, onProfileChang
             <button type="button" aria-label="取消编辑用户名" title="取消" onClick={() => { setNameDraft(profile.name); setEditingName(false); }}><X size={14}/></button>
           </form> : <div className="library-profile-name-row"><span className="library-profile-name">{profile.name}</span><button type="button" aria-label="编辑用户名" title="编辑用户名" onClick={() => setEditingName(true)}><Pencil size={12}/></button></div>}
           <h1>MY SPACE</h1>
-          <p>学习统计与题库分类，继续你的练习。</p>
+          <p>按复习方向管理题本，点开一本再进入分类。</p>
         </div>
         <button className="library-import-action" onClick={onImport}><UploadCloud size={17}/><span>导入题库</span></button>
       </>}
     </header>
 
-    {!book ? <div className="surface-card empty-library library-empty-card">
-      <div className="empty-illustration"><BookOpen size={24}/></div>
-      <h2>先建立你的第一个题库</h2>
-      <p>导入 Word、文本或 Markdown，整理成自己的面试题本。</p>
-      <button className="button button-primary" onClick={onImport}><Plus size={17}/> 导入面试题</button>
-    </div> : activeCategory === null ? <>
+    {viewMode === 'books' ? <>
+      {books.length === 0 ? <div className="surface-card empty-library library-empty-card">
+        <div className="empty-illustration"><BookOpen size={24}/></div>
+        <h2>先建立你的第一个题本</h2>
+        <p>导入 Word、文本或 Markdown，按你的面试方向整理成题本。</p>
+        <button className="button button-primary" onClick={onImport}><Plus size={17}/> 导入面试资料</button>
+      </div> : <section className="library-book-shelf" aria-labelledby="library-book-shelf-title">
+        <div className="library-book-shelf-heading"><div><span>MY BOOKS</span><h2 id="library-book-shelf-title">我的题本</h2><p>不同方向分别练习；打开题本后再选择分类。</p></div><small>{books.length} 本</small></div>
+        <label className="library-book-search"><Search size={17}/><input aria-label="搜索题本" placeholder="搜索题本名称或方向" value={bookSearch} onChange={event => setBookSearch(event.target.value)}/>{bookSearch && <button type="button" aria-label="清除搜索" onClick={() => setBookSearch('')}><X size={15}/></button>}</label>
+        <div className="library-book-shelf-list">{visibleBooks.map((candidate, index) => {
+          const active = candidate.id === book?.id;
+          const progress = candidate.questionCount ? Math.round((candidate.practicedCount / candidate.questionCount) * 100) : 0;
+          const CoverIcon = iconForCategory(candidate.title, index);
+          return <button type="button" key={candidate.id} className={`library-book-choice${active ? ' active' : ''}`} aria-label={`打开题本：${candidate.title}`} aria-current={active ? 'true' : undefined} disabled={selectingBookId !== null} onClick={() => void openBook(candidate.id)}>
+            <span className={`library-book-cover library-book-cover-${index % 6}`} aria-hidden="true"><small>题本 · {String(index + 1).padStart(2, '0')}</small><CoverIcon size={22}/><i>{candidate.categoryCount} 类</i></span>
+            <span className="library-book-choice-copy"><span className="library-book-direction">{readableSourceName(candidate.sourceName || candidate.source_name)}</span><b>{candidate.title}</b><small>{candidate.description?.trim() || '按独立方向整理的面试题与复习内容'}</small><span className="library-book-meta"><strong>{candidate.questionCount} 道题</strong><i>·</i>{candidate.categoryCount} 个分类<i>·</i>已练 {candidate.practicedCount} 道</span><span className="library-book-progress" aria-label={`已练习 ${progress}%`}><i style={{ width: `${progress}%` }}/></span></span>
+            <span className={`library-book-choice-state${active ? ' is-active' : ''}`}>{selectingBookId === candidate.id ? '正在打开…' : active ? '当前题本' : '打开题本'}</span><ChevronRight size={19}/>
+          </button>;
+        })}{!visibleBooks.length && <div className="library-book-search-empty"><BookOpen size={20}/><span>没有找到匹配的题本</span><button type="button" onClick={() => setBookSearch('')}>清除搜索</button></div>}</div>
+      </section>}
+
+      {book && <>
       <section className="my-learning-overview" aria-labelledby="my-learning-title">
         <div className="my-learning-heading">
           <div><span className="my-learning-kicker">LEARNING OVERVIEW</span><h2 id="my-learning-title">学习统计</h2><p>{book.title}</p></div>
@@ -236,20 +328,21 @@ export function LibraryPage({ book, stats, practiceDays, profile, onProfileChang
         </>}
       </section>
 
-      <section className="library-category-section" aria-labelledby="library-category-title">
-        <div className="library-section-heading"><div><span>QUESTION COLLECTION</span><h2 id="library-category-title">按分类浏览</h2></div><small>{counts.total} 道题 · {categoryNames.length} 个分类</small></div>
-        <div className="library-category-list">
-          {categoryNames.length ? categoryNames.map((name, index) => {
-            const count = questions.filter(question => (question.category || '未分类') === name).length;
-            return <button className="library-category-row" key={name} onClick={() => { setActiveCategory(name); setSelected('全部'); setSearch(''); }}>
-              <span className={'library-row-icon library-icon-tone-' + (index % 4)}>{index % 2 === 0 ? <Layers3 size={21}/> : <CircleHelp size={21}/>}</span>
-              <span className="library-category-copy"><b>{name}</b><small>分类题目</small></span>
-              <span className="library-row-value">{count} 道</span><ChevronRight size={21}/>
-            </button>;
-          }) : <div className="library-category-empty">题库里的题目还没有分类。</div>}
-        </div>
-      </section>
-    </> : <section className="library-questions-section" id="library-questions" aria-labelledby="library-questions-title">
+      </>}
+    </> : !book ? <div className="surface-card empty-library library-empty-card"><h2>还没有选中的题本</h2><p>返回题本列表，选择一个复习方向。</p><button type="button" className="button button-secondary" onClick={() => setViewMode('books')}>返回我的题本</button></div> : bookLoading ? <div className="surface-card library-detail-loading" role="status"><LoaderCircle className="spin" size={18}/> 正在打开「{book.title}」并读取分类…</div> : activeCategory === null ? <section className="library-category-section" aria-labelledby="library-category-title">
+      <div className="library-section-heading"><div><span>题本内容</span><h2 id="library-category-title">选择分类</h2></div><small>{counts.total} 道题 · {categoryNames.length} 个分类</small></div>
+      <div className="library-category-list">
+        {categoryNames.length ? categoryNames.map((name, index) => {
+          const count = questions.filter(question => (question.category || '未分类') === name).length;
+          const CategoryIcon = categoryIconsByName.get(name) ?? iconForCategory(name, index);
+          return <button className="library-category-row" key={name} onClick={() => { setActiveCategory(name); setSelected('全部'); setSearch(''); }}>
+            <span className={`library-row-icon library-icon-tone-${index % 6}`}><CategoryIcon size={21} strokeWidth={1.8}/></span>
+            <span className="library-category-copy"><b>{name}</b><small>{count} 道题 · 点开查看题目</small></span>
+            <span className="library-row-value">{count} 道</span><ChevronRight size={21}/>
+          </button>;
+        }) : <div className="library-category-empty">这个题本还没有分类题目。</div>}
+      </div>
+    </section> : <section className="library-questions-section" id="library-questions" aria-labelledby="library-questions-title">
       <div className="library-section-heading"><div><span>CATEGORY QUESTIONS</span><h2 id="library-questions-title">题目清单</h2></div><small>{filtered.length} / {questionsInCategory.length} 道题</small></div>
       <div className="library-toolbar">
         <div className="filter-chips">{quickFilters.map(name => <button className={'filter-chip' + (selected === name ? ' active' : '')} key={name} onClick={() => chooseFilter(name)}>{name === '收藏' && <Heart size={13}/>} {name}</button>)}</div>

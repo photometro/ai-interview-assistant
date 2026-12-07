@@ -1,8 +1,8 @@
 import type { UserProfile } from './profile';
 import type { HomeTheme } from './homeTheme';
-import type { A2UISurface } from './a2ui';
+import type { A2UILearningBlock, LearningSurfaceDefinition } from './a2ui';
 
-export type { A2UIBlock, A2UIComponent, A2UISurface } from './a2ui';
+export type { A2UIBlock, A2UIComponent, A2UILearningBlock, A2UISurface, LearningSurfaceDefinition } from './a2ui';
 
 export type Mastery = 'new' | 'weak' | 'fuzzy' | 'known';
 export type QuestionType = 'knowledge' | 'scenario' | 'experience' | 'other';
@@ -14,7 +14,8 @@ export type LearningPresentation =
   | { mode: 'example'; rationale: string; scenario: string; reasoning: string; takeaway: string }
   | { mode: 'contrast'; rationale: string; leftLabel: string; leftBody: string; rightLabel: string; rightBody: string }
   | { mode: 'checklist'; rationale: string; items: string[] }
-  | { mode: 'insight'; rationale: string; body: string };
+  | { mode: 'insight'; rationale: string; body: string }
+  | { mode: 'composition'; rationale: string; blocks: A2UILearningBlock[] };
 export type LearningRecallCheck = { prompt: string; hint: string; successSignal: string };
 export type LearningPackage = {
   version: 1;
@@ -41,7 +42,7 @@ export type LearningPackage = {
   variant: null | { question: string; focus: string; answerGuide: string };
   suggestedAnswer: string;
 };
-export type LearningTutorMessage = { role: 'user' | 'assistant'; content: string; surface?: A2UISurface };
+export type LearningTutorMessage = { role: 'user' | 'assistant'; content: string; surface?: LearningSurfaceDefinition; surfaceOrigin?: 'ai' | 'local-fallback' };
 export type LearningPreparationStatus = 'queued' | 'processing' | 'ready' | 'failed';
 export type LearningPreparation = { questionId: string; status: LearningPreparationStatus; package: LearningPackage | null; error: string };
 export type Question = {
@@ -52,7 +53,7 @@ export type Question = {
   learningPreparationError?: string | null;
   preparedLearningPackage?: LearningPackage | null;
 };
-export type Book = { id: string; title: string; source_name?: string; sourceName?: string; description?: string; questionCount: number; categoryCount: number; practicedCount: number; practiceGroupSize?: LearningPlan['practiceGroupSize']; initialPreparationGroups?: LearningPlan['initialPreparationGroups'] };
+export type Book = { id: string; title: string; source_name?: string; sourceName?: string; description?: string; questionCount: number; categoryCount: number; practicedCount: number; dueCount?: number; practiceGroupSize?: LearningPlan['practiceGroupSize']; initialPreparationGroups?: LearningPlan['initialPreparationGroups'] };
 export type BookDetail = { book: Book; categories: Category[]; questions: Question[] };
 export type Dashboard = { books: Book[]; selectedBook: Book | null; categories: Category[]; stats: { practicedThisWeek: number; practicedToday: number; practicedTotal: number; dueForReview: number; streak: number; xp: number; questionCount: number }; practiceDays: string[]; recent: Array<{ createdAt: string; mastery: Mastery; question: string }> };
 export type InterviewCitation = { url: string; title: string; startIndex: number; endIndex: number }; export type InterviewMessage = { id: string; role: 'assistant' | 'user'; content: string; questionId: string | null; turnKind: string; clientTurnId?: string | null; citations: InterviewCitation[] };
@@ -73,13 +74,14 @@ async function asBase64(blob: Blob): Promise<string> { const bytes = new Uint8Ar
 export const api = {
   getDashboard: () => request<Dashboard>('/api/dashboard'),
   getBooks: () => request<Book[]>('/api/books'),
+  setActiveBook: (bookId: string) => request<{ bookId: string }>('/api/books/active', { method: 'PUT', body: JSON.stringify({ bookId }) }),
   getBook: (id: string) => request<BookDetail>(`/api/books/${id}`),
   importBook: (data: unknown) => request<{ book: Book; questionCount: number; preparationQueued: number; duplicate?: boolean }>('/api/books/import', { method: 'POST', body: JSON.stringify(data) }),
   updateQuestion: (id: string, data: unknown) => request<{ ok: boolean }>(`/api/questions/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   generateLearningPackage: (id: string) => request<LearningPackage>(`/api/ai/questions/${id}/learning-package`, { method: 'POST', body: '{}' }),
   queueLearningPreparations: (questionIds: string[]) => request<{ preparations: LearningPreparation[] }>('/api/ai/learning-preparations', { method: 'POST', body: JSON.stringify({ questionIds }) }),
   getLearningPreparations: (questionIds: string[]) => request<{ preparations: LearningPreparation[] }>(`/api/ai/learning-preparations?ids=${encodeURIComponent(questionIds.join(','))}`),
-  askLearningTutor: (id: string, data: { messages: LearningTutorMessage[]; learningPackage?: LearningPackage }) => request<{ reply: string; surface: A2UISurface | null }>(`/api/ai/questions/${id}/tutor`, { method: 'POST', body: JSON.stringify(data) }),
+  askLearningTutor: (id: string, data: { messages: LearningTutorMessage[]; learningPackage?: LearningPackage }) => request<{ reply: string; surface: LearningSurfaceDefinition | null; surfaceOrigin?: 'ai' | 'local-fallback' }>(`/api/ai/questions/${id}/tutor`, { method: 'POST', body: JSON.stringify(data) }),
   saveLearningPackage: (id: string, learningPackage: LearningPackage) => request<LearningPackage>(`/api/questions/${id}/learning-package`, { method: 'PUT', body: JSON.stringify(learningPackage) }),
   addLearningVariant: (id: string) => request<{ id: string; alreadyExists: boolean }>(`/api/questions/${id}/learning-package/variant`, { method: 'POST', body: '{}' }),
   deleteLearningPackage: (id: string) => request<{ ok: boolean }>(`/api/questions/${id}/learning-package`, { method: 'DELETE' }),

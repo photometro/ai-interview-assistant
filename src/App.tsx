@@ -147,6 +147,21 @@ export default function App() {
     return savedProfile;
   };
 
+  const selectBook = async (bookId: string): Promise<boolean> => {
+    const target = dashboard?.books.find(book => book.id === bookId);
+    if (!target) return false;
+    if (target.id === dashboard?.selectedBook?.id) return true;
+    try {
+      await api.setActiveBook(bookId);
+      await refresh();
+      setToast(`已切换到「${target.title}」，这本资料的练习进度独立保留。`);
+      return true;
+    } catch (error) {
+      setToast(error instanceof Error ? `切换练习资料失败：${error.message}` : '切换练习资料失败，请重试。');
+      return false;
+    }
+  };
+
   const pageTitle = page === 'home' ? '今日练习' : page === 'practice' ? '练习' : page === 'library' ? '我的' : page === 'interview' ? '模拟面试' : page === 'review' ? '错题复习' : page === 'settings' ? '设置与备份' : '导入题库';
   const showAppHeader = page === 'home' || page === 'settings' || (page === 'library' && !libraryDetail);
   const shellStyle = appearance?.theme === homeTheme ? appearance.colors as CSSProperties : undefined;
@@ -172,7 +187,7 @@ export default function App() {
         else setToast(`题库已导入，每组 ${groupSize} 题；开始练习后会自动准备当前组。`);
       }} onCancel={() => navigate('library')} configured={configured}/>
       : page === 'library'
-        ? <LibraryPage book={dashboard.selectedBook} stats={dashboard.stats} practiceDays={dashboard.practiceDays} profile={profile} onProfileChange={updateProfile} onLocalNavigationChange={setLibraryDetail} onImport={() => navigate('import')} onRefresh={() => void refresh()} onToast={setToast}/>
+        ? <LibraryPage book={dashboard.selectedBook} books={dashboard.books} stats={dashboard.stats} practiceDays={dashboard.practiceDays} profile={profile} onProfileChange={updateProfile} onSelectBook={selectBook} onLocalNavigationChange={setLibraryDetail} onImport={() => navigate('import')} onRefresh={() => void refresh()} onToast={setToast}/>
         : page === 'practice' || page === 'review'
           ? <PracticePage bookId={dashboard.selectedBook?.id} categoryId={categoryId} reviewMode={page === 'review'} configured={configured} onBack={() => navigate('home')} onDone={() => void refresh()} onToast={setToast}/>
           : page === 'interview'

@@ -13,6 +13,9 @@
     "typecheck": "tsc -b --pretty"
   },
   "dependencies": {
+    "@a2ui/markdown-it": "0.2.5",
+    "@a2ui/react": "0.17.0",
+    "@a2ui/web_core": "0.17.0",
     "@fontsource/instrument-sans": "^5.2.8",
     "@fontsource/instrument-serif": "^5.2.8",
     "@material/material-color-utilities": "^0.4.0",
@@ -23,7 +26,8 @@
     "mammoth": "^1.10.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "zod": "^4.1.5"
+    "zod": "^4.1.5",
+    "zod3": "npm:zod@3.25.76"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",

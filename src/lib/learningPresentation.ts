@@ -81,7 +81,8 @@ function compactText(value: string, limit: number): string {
 }
 
 function conceptLabel(title: string): string {
-  const label = title.split(/(?:用于|负责|判断|定位|解析|映射|转换|解决|检查|确认|说明|连接|处理|支持|提供|决定|承担|验证)/, 1)[0]?.trim();
+  const conciseTitle = title.replace(/^(?:先|再|然后|接着|最后|首先|其次)(?:点明|说明|补充|强调|确认|检查|核对|验证)?/, '').trim();
+  const label = conciseTitle.split(/(?:用于|负责|判断|定位|解析|映射|转换|解决|检查|确认|说明|连接|处理|支持|提供|决定|承担|验证)/, 1)[0]?.trim();
   return label || title;
 }
 
@@ -138,6 +139,42 @@ function inferFallbackPresentation(pack: LearningPackage | null | undefined, que
   };
 
   if (points.length >= 2 && points.length <= 5) {
+    // An explicit comparison prompt should stay a comparison even when the
+    // answer is phrased with ordering words such as "先...再...最后...".
+    // Those words often describe how to present the answer, not a real process.
+    if (/(区别|对比|比较|差异|异同|\bvs\b)/i.test(questionText)) {
+      const contrast = {
+        type: 'contrast' as const,
+        title: '先看清两种方式的边界',
+        leftLabel: compactText(points[0].concept, 32),
+        leftBody: compactText(points[0].body, 220),
+        rightLabel: compactText(points[1].concept, 32),
+        rightBody: compactText(points[1].body, 220),
+      };
+      const qualifications = points.slice(2);
+      if (qualifications.length) return {
+        mode: 'composition',
+        rationale: '题目要求比较两个对象；先对照核心差异，再单独说明适用边界。',
+        blocks: [
+          contrast,
+          {
+            type: 'callout',
+            title: '补充判断边界',
+            body: compactText(qualifications.map((point) => `${point.concept}：${point.body}`).join('；'), 260),
+            tone: 'caution',
+          },
+        ],
+      };
+      return {
+        mode: 'contrast',
+        rationale: '这题的关键是划清两个对象的边界。',
+        leftLabel: contrast.leftLabel,
+        leftBody: contrast.leftBody,
+        rightLabel: contrast.rightLabel,
+        rightBody: contrast.rightBody,
+      };
+    }
+
     const relationships = inferredRelationships(points);
     if (relationships.length) return {
       mode: 'relationships',
@@ -146,15 +183,6 @@ function inferFallbackPresentation(pack: LearningPackage | null | undefined, que
       nodes: points.map(({ concept, body }) => ({ title: concept, body: compactText(body, 220) })),
       relationships,
       takeaway: compactText(pack.memoryCue || pack.answerStructure || pack.explanation, 180),
-    };
-
-    if (/(区别|对比|比较|差异|异同|vs)/i.test(questionText) && points.length === 2) return {
-      mode: 'contrast',
-      rationale: '这题的关键是划清两个对象的边界。',
-      leftLabel: compactText(points[0].concept, 32),
-      leftBody: compactText(points[0].body, 220),
-      rightLabel: compactText(points[1].concept, 32),
-      rightBody: compactText(points[1].body, 220),
     };
 
     if (/(流程|步骤|如何处理|怎么排查|先.*再.*最后)/.test(evidenceText) && /(然后|接着|最后|前一步|下一步|先.*再)/.test(evidenceText)) {

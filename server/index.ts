@@ -723,6 +723,7 @@ app.post('/api/ai/questions/:questionId/tutor',async(req,res)=>{
   const requestsBoundary=/判断边界|适用条件|不适用|什么条件下成立|成立条件|对照方式/.test(latestUserMessage);
   const requestsSimple=/换个简单说法|更简单、少术语|不超过 160 字/.test(latestUserMessage);
   const requestedMode=requestsExample?'example':requestsBoundary?'contrast':requestsSimple?'simple':null;
+  const tutorStartedAt=Date.now();
   const learningContext={
     question:question.question,
     type:question.type,
@@ -731,16 +732,21 @@ app.post('/api/ai/questions/:questionId/tutor',async(req,res)=>{
      lesson:pack?{purpose:pack.purpose,explanation:pack.explanation,answerStructure:pack.answerStructure,keyPoints:pack.keyPoints,keyPointDetails:pack.keyPointDetails,keyPointReasons:pack.keyPointReasons,keyPointChecks:pack.keyPointChecks,presentation:pack.presentation}:null
   };
   const makeLocalTutorFallback=()=>{
+    const keyPointFallback=Array.isArray(pack?.keyPoints)?pack.keyPoints.flatMap((value,index)=>{
+      const title=String(value??'').trim();
+      if(!title)return [];
+      const detail=String(pack?.keyPointDetails?.[index]??pack?.keyPointReasons?.[index]??'').trim();
+      return [`${title}${detail&&detail!==title?`：${detail}`:''}`];
+    }).slice(0,3):[];
     const fallbackSource=[
-      ...(Array.isArray(pack?.keyPoints)?pack.keyPoints:[]),
-      ...(Array.isArray(pack?.keyPointDetails)?pack.keyPointDetails:[]),
+      ...(keyPointFallback.length?keyPointFallback:(Array.isArray(pack?.keyPointDetails)?pack.keyPointDetails.slice(0,3):[])),
       pack?.answerStructure,
       pack?.explanation,
       question.answer,
       question.sourceExcerpt,
     ].map(value=>String(value??'').trim()).filter(Boolean).join('；');
     const subject=String(question.question??'本题内容').replace(/[?？]+$/,'').slice(0,72);
-    const supported=fallbackSource.slice(0,280)||'本题题库没有保存更多参考内容，请以导入资料为准。';
+    const supported=fallbackSource.slice(0,220)||'本题题库没有保存更多参考内容，请以导入资料为准。';
     const fallbackBlock=requestedMode==='example'
       ? {type:'example',title:'把资料放进一个情境',scenario:`假设遇到一个与“${subject}”有关的工作情境（示意，不代表真实单位制度）。`,reasoning:`对照本题资料逐项判断：${supported}`,takeaway:'把资料中的判断应用到情境；资料没有说明的规则回到原文或单位流程核实。'}
       : requestedMode==='contrast'
@@ -771,19 +777,18 @@ app.post('/api/ai/questions/:questionId/tutor',async(req,res)=>{
       const candidate=learningA2UISurfaceSchema.safeParse(value);
       return candidate.success&&candidate.data.blocks.length===1&&candidate.data.blocks[0]?.type==='contrast'&&hasValidTutorSurface(value);
     };
-    const isConciseSimplificationSurface=(value:unknown,reply='')=>{
+    const isConciseSimplificationSurface=(value:unknown)=>{
       const candidate=learningA2UISurfaceSchema.safeParse(value);
       const block=candidate.success&&candidate.data.blocks.length===1?candidate.data.blocks[0]:null;
-      const content=block?.type==='callout'?`${reply} ${block.title} ${block.body}`:reply;
-      return block?.type==='callout'&&block.body.length<=160&&!/[一二三四五六七八九十\d]+(?:个)?(?:步骤|步|动作|环节)|[①②③④⑤⑥⑦⑧⑨⑩]/.test(content)&&hasValidTutorSurface(value);
+      return block?.type==='callout'&&block.body.length<=160&&hasValidTutorSurface(value);
     };
     let parsed=tutorOutputSchema.safeParse(await deepseekJson(tutorMessages,1500,'AI 学习教练'));
     if(!parsed.success)throw new Error('AI 导师没有返回可读取的讲解，请重试。');
     let parsedData=parsed.data;
     let surface=learningA2UISurfaceSchema.safeParse(parsedData.surface);
     let surfaceOrigin:'ai'|'local-fallback'='ai';
-    const matchesRequestedMode=(value:unknown,reply:string)=>requestedMode===null||requestedMode==='example'&&isConcreteExampleSurface(value)||requestedMode==='contrast'&&isBoundaryContrastSurface(value)||requestedMode==='simple'&&isConciseSimplificationSurface(value,reply);
-    if(requestedMode&&!matchesRequestedMode(parsedData.surface,parsedData.reply)){
+    const matchesRequestedMode=(value:unknown)=>requestedMode===null||requestedMode==='example'&&isConcreteExampleSurface(value)||requestedMode==='contrast'&&isBoundaryContrastSurface(value)||requestedMode==='simple'&&isConciseSimplificationSurface(value);
+    if(requestedMode&&!matchesRequestedMode(parsedData.surface)){
       const retryInstructions={
         example:'用户明确要求实际例子。surface 必须只有一个 example 组件：scenario 给出贴合资料的假设场景，reasoning 展开具体判断，takeaway 提炼可迁移结论。不得只承诺稍后举例，不得用 callout 代替。',
         contrast:'用户要理解适用边界。surface 必须只有一个 contrast 组件，left 展示成立条件，right 展示不适用或需核实的情况；不要用 example 组件代替对照。',
@@ -795,10 +800,17 @@ app.post('/api/ai/questions/:questionId/tutor',async(req,res)=>{
       ],1800,'AI 学习教练定向补全');
       const retryParsed=tutorOutputSchema.safeParse(retryResult);
       const retrySurface=retryParsed.success?learningA2UISurfaceSchema.safeParse(retryParsed.data.surface):null;
-      if(retryParsed.success&&retrySurface?.success&&matchesRequestedMode(retryParsed.data.surface,retryParsed.data.reply)){
+      if(retryParsed.success&&retrySurface?.success&&matchesRequestedMode(retryParsed.data.surface)){
         parsedData=retryParsed.data;
         surface=retrySurface;
       }else{
+        const componentType=(candidate:typeof retrySurface)=>candidate?.success?candidate.data.blocks[0]?.type??'none':'invalid';
+        console.warn('[AI tutor] requested explanation mode was not produced; using source fallback',{
+          requestedMode,
+          initialComponent:surface.success?surface.data.blocks[0]?.type??'none':'invalid',
+          retryComponent:componentType(retrySurface),
+          elapsedMs:Date.now()-tutorStartedAt,
+        });
         const fallback=makeLocalTutorFallback();
         parsedData=fallback;
         surface=learningA2UISurfaceSchema.safeParse(fallback.surface);
@@ -807,7 +819,12 @@ app.post('/api/ai/questions/:questionId/tutor',async(req,res)=>{
     }
     const validSurface=surface.success&&hasValidTutorSurface(parsedData.surface)?surface.data:null;
     res.json({reply:parsedData.reply,surface:validSurface?createA2UISurface(validSurface.title,validSurface.blocks as A2UIBlock[],`tutor-${randomUUID()}`):null,surfaceOrigin});
-  }catch{
+  }catch(error){
+    console.warn('[AI tutor] model response unavailable; using source fallback',{
+      requestedMode,
+      failureName:error instanceof Error?error.name:typeof error,
+      elapsedMs:Date.now()-tutorStartedAt,
+    });
     const fallback=makeLocalTutorFallback();
     const fallbackSurface=learningA2UISurfaceSchema.safeParse(fallback.surface);
     if(!fallbackSurface.success){res.status(502).json({error:'AI 暂时不可用，本题也缺少可用的本地参考资料。'});return;}

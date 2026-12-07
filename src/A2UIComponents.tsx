@@ -26,6 +26,14 @@ function CoachBlock({ block, onCoachPrompt, disabled = false, busy = false }: { 
   </article>;
 }
 
+function InferenceNote({ note }: { note?: string }) {
+  const value = note?.trim();
+  return value ? <aside className="a2ui-inference-note" aria-label="AI 补充推论，建议核实">
+    <small>AI 补充推论 · 建议核实</small>
+    <p>{value}</p>
+  </aside> : null;
+}
+
 function Block({ block, onCoachPrompt, onPromptChoice, coachDisabled, coachBusy }: { block: A2UIBlock; onCoachPrompt?: CoachPrompt; onPromptChoice?: PromptChoice; coachDisabled?: boolean; coachBusy?: boolean }) {
   switch (block.type) {
     case 'callout':
@@ -40,6 +48,18 @@ function Block({ block, onCoachPrompt, onPromptChoice, coachDisabled, coachBusy 
       return <article className="a2ui-block a2ui-block-example"><div className="a2ui-block-heading"><Sparkles size={15}/><b>{block.title}</b></div>
         <div className="a2ui-example-scene"><small>场景</small><p>{block.scenario}</p></div><div className="a2ui-example-reasoning"><small>判断过程</small><p>{block.reasoning}</p></div>{block.takeaway && <footer><b>带回本题</b><span>{block.takeaway}</span></footer>}
       </article>;
+    case 'decision-tree':
+      return <section className="a2ui-block a2ui-block-decision-tree">
+        <div className="a2ui-block-heading"><Lightbulb size={15}/><b>{block.title}</b></div>
+        <div className="a2ui-decision-root"><small>先看这个判断</small><p>{block.decision}</p></div>
+        <ol>{block.branches.map((branch, index) => <li key={`${index}-${branch.condition}`}>
+          <span className="a2ui-decision-index">{String(index + 1).padStart(2, '0')}</span>
+          <div className="a2ui-decision-condition"><small>如果</small><b>{branch.condition}</b></div>
+          <span className="a2ui-decision-arrow" aria-hidden="true">→</span>
+          <div className="a2ui-decision-action"><small>那么</small><p>{branch.action}</p>{branch.reason && <p className="a2ui-decision-reason">{branch.reason}</p>}</div>
+        </li>)}</ol>
+        <footer><b>判断要点</b><span>{block.takeaway}</span></footer>
+      </section>;
     case 'contrast':
       return <section className="a2ui-block a2ui-block-contrast"><h3>{block.title}</h3><div className="a2ui-contrast-columns"><article><b>{block.leftLabel}</b><p>{block.leftBody}</p></article><article><b>{block.rightLabel}</b><p>{block.rightBody}</p></article></div></section>;
     case 'checklist':
@@ -85,6 +105,7 @@ function blockFromComponent(component: Exclude<A2UIComponent, { component: 'Lear
     case 'LearningCallout': return { type: 'callout', title: component.title, body: component.body, tone: component.tone };
     case 'LearningSteps': return { type: 'steps', title: component.title, items: component.items };
     case 'LearningExample': return { type: 'example', title: component.title, scenario: component.scenario, reasoning: component.reasoning, takeaway: component.takeaway };
+    case 'LearningDecisionTree': return { type: 'decision-tree', title: component.title, decision: component.decision, branches: component.branches, takeaway: component.takeaway };
     case 'LearningContrast': return { type: 'contrast', title: component.title, leftLabel: component.leftLabel, leftBody: component.leftBody, rightLabel: component.rightLabel, rightBody: component.rightBody };
     case 'LearningChecklist': return { type: 'checklist', title: component.title, items: component.items };
     case 'LearningQuestion': return { type: 'question', title: component.title, body: component.body, intent: component.intent };
@@ -100,10 +121,11 @@ const nodeSchema = z.object({ title: dynamicText, body: dynamicText });
 const linkSchema = z.object({ from: z.number().int(), to: z.number().int(), label: dynamicText, reason: dynamicText.optional() });
 const actionSchema = CommonSchemas.Action.optional();
 
-const StackApi = { name: 'LearningStack', schema: z.object({ children: CommonSchemas.ChildList }) };
+const StackApi = { name: 'LearningStack', schema: z.object({ children: CommonSchemas.ChildList, inferenceNote: dynamicText.optional() }) };
 const CalloutApi = { name: 'LearningCallout', schema: z.object({ title: dynamicText, body: dynamicText, tone: z.enum(['insight', 'caution', 'practice']).optional() }) };
 const StepsApi = { name: 'LearningSteps', schema: z.object({ title: dynamicText, items: z.array(stepSchema) }) };
 const ExampleApi = { name: 'LearningExample', schema: z.object({ title: dynamicText, scenario: dynamicText, reasoning: dynamicText, takeaway: dynamicText.optional() }) };
+const DecisionTreeApi = { name: 'LearningDecisionTree', schema: z.object({ title: dynamicText, decision: dynamicText, branches: z.array(z.object({ condition: dynamicText, action: dynamicText, reason: dynamicText.optional() })).min(2).max(4), takeaway: dynamicText }) };
 const ContrastApi = { name: 'LearningContrast', schema: z.object({ title: dynamicText, leftLabel: dynamicText, leftBody: dynamicText, rightLabel: dynamicText, rightBody: dynamicText }) };
 const ChecklistApi = { name: 'LearningChecklist', schema: z.object({ title: dynamicText, items: z.array(dynamicText) }) };
 const QuestionApi = { name: 'LearningQuestion', schema: z.object({ title: dynamicText, body: dynamicText, intent: dynamicText.optional(), action: actionSchema }) };
@@ -122,11 +144,15 @@ const RelationshipMapApi = { name: 'LearningRelationshipMap', schema: z.object({
 const CoachApi = { name: 'LearningCoach', schema: z.object({ title: dynamicText, prompt: dynamicText, hint: dynamicText, takeaway: dynamicText.optional(), action: actionSchema }) };
 
 const stackImplementation = createComponentImplementation(StackApi, ({ props, buildChild }) => (
-  <div className="a2ui-surface-blocks">{Array.isArray(props.children) ? props.children.map((child) => buildChild(typeof child === 'string' ? child : child.id)) : null}</div>
+  <div className="a2ui-surface-blocks">
+    {Array.isArray(props.children) ? props.children.map((child) => buildChild(typeof child === 'string' ? child : child.id)) : null}
+    <InferenceNote note={props.inferenceNote}/>
+  </div>
 ));
 const calloutImplementation = createComponentImplementation(CalloutApi, ({ props }) => <Block block={{ type: 'callout', title: props.title ?? '', body: props.body ?? '', tone: props.tone }} />);
 const stepsImplementation = createComponentImplementation(StepsApi, ({ props }) => <Block block={{ type: 'steps', title: props.title ?? '', items: props.items.map((item) => ({ title: item.title ?? '', body: item.body ?? '', ...(item.reason ? { reason: item.reason } : {}), ...(item.signal ? { signal: item.signal } : {}) })) }} />);
 const exampleImplementation = createComponentImplementation(ExampleApi, ({ props }) => <Block block={{ type: 'example', title: props.title ?? '', scenario: props.scenario ?? '', reasoning: props.reasoning ?? '', ...(props.takeaway ? { takeaway: props.takeaway } : {}) }} />);
+const decisionTreeImplementation = createComponentImplementation(DecisionTreeApi, ({ props }) => <Block block={{ type: 'decision-tree', title: props.title ?? '', decision: props.decision ?? '', branches: props.branches.map((branch) => ({ condition: branch.condition ?? '', action: branch.action ?? '', ...(branch.reason ? { reason: branch.reason } : {}) })), takeaway: props.takeaway ?? '' }} />);
 const contrastImplementation = createComponentImplementation(ContrastApi, ({ props }) => <Block block={{ type: 'contrast', title: props.title ?? '', leftLabel: props.leftLabel ?? '', leftBody: props.leftBody ?? '', rightLabel: props.rightLabel ?? '', rightBody: props.rightBody ?? '' }} />);
 const checklistImplementation = createComponentImplementation(ChecklistApi, ({ props }) => <Block block={{ type: 'checklist', title: props.title ?? '', items: props.items.map((item) => item ?? '') }} />);
 const questionImplementation = createComponentImplementation(QuestionApi, ({ props }) => <Block block={{ type: 'question', title: props.title ?? '', body: props.body ?? '', ...(props.intent ? { intent: props.intent } : {}) }} onCoachPrompt={() => { void props.action?.(); }} />);
@@ -151,7 +177,7 @@ const coachImplementation = createComponentImplementation(CoachApi, ({ props }) 
 const learningCatalog = new Catalog<ReactCatalogComponent>(
   A2UI_LEARNING_CATALOG_ID,
   '1.0',
-  [stackImplementation, calloutImplementation, stepsImplementation, exampleImplementation, contrastImplementation, checklistImplementation, questionImplementation, choiceImplementation, relationshipMapImplementation, coachImplementation],
+  [stackImplementation, calloutImplementation, stepsImplementation, exampleImplementation, decisionTreeImplementation, contrastImplementation, checklistImplementation, questionImplementation, choiceImplementation, relationshipMapImplementation, coachImplementation],
   [],
   { instructions: '受限的面试学习组件目录。只渲染文本与已审核的组件，不接受 HTML、CSS 或脚本。理解阶段只显示解释组件。' },
 );
@@ -164,7 +190,7 @@ function toA2UI1Message(surface: A2UISurface, hasCoachHandler: boolean, hasChoic
   const root = surface.components.find((component) => component.id === 'root' && component.component === 'LearningSurface');
   if (!root || root.component !== 'LearningSurface') throw new Error('学习组件缺少有效根节点。');
   const byId = new Map(surface.components.map((component) => [component.id, component]));
-  const components: Array<Record<string, unknown>> = [{ id: 'root', component: 'LearningStack', children: root.children }];
+  const components: Array<Record<string, unknown>> = [{ id: 'root', component: 'LearningStack', children: root.children, ...(root.inferenceNote ? { inferenceNote: root.inferenceNote } : {}) }];
 
   for (const id of root.children) {
     const component = byId.get(id);
@@ -197,12 +223,15 @@ function renderManualFallback(surface: A2UISurface, onCoachPrompt?: CoachPrompt,
   const root = surface.components.find((component) => component.id === 'root');
   if (!root || root.component !== 'LearningSurface') return <p role="alert">本题理解卡暂时无法显示。</p>;
   const byId = new Map(surface.components.map((component) => [component.id, component]));
-  return <div className="a2ui-surface-blocks" data-a2ui-fallback="true">{root.children.map((id) => {
-    const component = byId.get(id);
-    return component && component.component !== 'LearningSurface'
-      ? <Block key={id} block={blockFromComponent(component)} onCoachPrompt={onCoachPrompt} onPromptChoice={onPromptChoice} coachDisabled={coachDisabled} coachBusy={coachBusy}/>
-      : null;
-  })}</div>;
+  return <div className="a2ui-surface-blocks" data-a2ui-fallback="true">
+    {root.children.map((id) => {
+      const component = byId.get(id);
+      return component && component.component !== 'LearningSurface'
+        ? <Block key={id} block={blockFromComponent(component)} onCoachPrompt={onCoachPrompt} onPromptChoice={onPromptChoice} coachDisabled={coachDisabled} coachBusy={coachBusy}/>
+        : null;
+    })}
+    <InferenceNote note={root.inferenceNote}/>
+  </div>;
 }
 
 export function A2UISurfaceView({ surface, className = '', onCoachPrompt, onPromptChoice, coachDisabled = false, coachBusy = false, hideHeader = false }: { surface: A2UISurface; className?: string; onCoachPrompt?: CoachPrompt; onPromptChoice?: PromptChoice; coachDisabled?: boolean; coachBusy?: boolean; hideHeader?: boolean }) {

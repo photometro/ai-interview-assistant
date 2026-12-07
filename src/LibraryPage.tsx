@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ArrowLeft, BookOpen, BookOpenCheck, BookText, BriefcaseBusiness, CalendarCheck2, Check, ChevronDown, ChevronRight, CircleHelp, Cloud, Code2, Cpu, Database, FileQuestion, GitBranch, Heart, Layers3, Lightbulb, LoaderCircle, MessagesSquare, MonitorCog, Network, PanelsTopLeft, Pencil, Plus, Puzzle, Search, Server, ShieldCheck, Sparkles, Target, Trash2, UploadCloud, Workflow, Wrench, X, Coins } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { api, type AIUsage, type Book, type Dashboard, type Question } from './lib/api';
+import { api, type AIAccountBalance, type AIUsage, type Book, type Dashboard, type Question } from './lib/api';
 import { DEFAULT_PROFILE, type UserProfile } from './lib/profile';
 
 type Props = { book: Book | null; books: Book[]; stats: Dashboard['stats']; practiceDays: string[]; profile: UserProfile; onProfileChange: (profile: UserProfile) => Promise<UserProfile>; onSelectBook: (bookId: string) => Promise<boolean>; onLocalNavigationChange: (hasLocalBack: boolean) => void; onImport: () => void; onRefresh: () => void; onToast: (message: string) => void };
@@ -85,6 +85,9 @@ export function LibraryPage({ book, books, stats, practiceDays, profile, onProfi
   const [aiUsage, setAIUsage] = useState<AIUsage | null>(null);
   const [aiUsagePeriod, setAIUsagePeriod] = useState<'month' | 'all'>('month');
   const [aiUsageLoading, setAIUsageLoading] = useState(false);
+  const [aiBalance, setAIBalance] = useState<AIAccountBalance | null>(null);
+  const [aiBalanceLoading, setAIBalanceLoading] = useState(false);
+  const [aiBalanceError, setAIBalanceError] = useState('');
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
   const reload = async () => {
@@ -112,6 +115,15 @@ export function LibraryPage({ book, books, stats, practiceDays, profile, onProfi
   useEffect(() => { setNameDraft(profile.name); }, [profile.name]);
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'smooth' }); }, [viewMode, activeCategory]);
   useEffect(() => { let alive = true; setAIUsageLoading(true); void api.getAIUsage(aiUsagePeriod).then(value => alive && setAIUsage(value)).catch(error => { if (alive) onToast(error instanceof Error ? error.message : 'AI 用量暂时无法读取。'); }).finally(() => alive && setAIUsageLoading(false)); return () => { alive = false; }; }, [aiUsagePeriod]);
+  useEffect(() => { let alive = true; setAIBalanceLoading(true); void api.getAIAccountBalance().then(value => { if (alive) { setAIBalance(value); setAIBalanceError(''); } }).catch(error => { if (alive) setAIBalanceError(error instanceof Error ? error.message : 'DeepSeek 余额暂时无法读取。'); }).finally(() => alive && setAIBalanceLoading(false)); return () => { alive = false; }; }, []);
+
+  const refreshAIBalance = async () => {
+    setAIBalanceLoading(true);
+    setAIBalanceError('');
+    try { setAIBalance(await api.getAIAccountBalance()); }
+    catch (error) { setAIBalance(null); setAIBalanceError(error instanceof Error ? error.message : 'DeepSeek 余额暂时无法读取。'); }
+    finally { setAIBalanceLoading(false); }
+  };
 
   const counts = useMemo(() => ({
     total: questions.length,
@@ -314,9 +326,9 @@ export function LibraryPage({ book, books, stats, practiceDays, profile, onProfi
       </section>
 
       <section className="my-ai-usage" aria-labelledby="my-ai-usage-title">
-        <div className="my-ai-usage-heading"><div><span className="my-ai-usage-kicker">AI USAGE</span><h2 id="my-ai-usage-title">AI 消耗与费用</h2><p>记录本机服务发起的 AI 请求与估算用量。</p></div><div className="my-ai-usage-period" role="group" aria-label="AI 用量统计范围"><button type="button" className={aiUsagePeriod === 'month' ? 'active' : ''} onClick={() => setAIUsagePeriod('month')}>本月</button><button type="button" className={aiUsagePeriod === 'all' ? 'active' : ''} onClick={() => setAIUsagePeriod('all')}>累计</button></div></div>
+        <div className="my-ai-usage-heading"><div><span className="my-ai-usage-kicker">AI USAGE</span><h2 id="my-ai-usage-title">AI 消耗与费用</h2><p>统计本机 AI 用量，并读取 DeepSeek 人民币余额。</p></div><div className="my-ai-usage-period" role="group" aria-label="AI 用量统计范围"><button type="button" className={aiUsagePeriod === 'month' ? 'active' : ''} onClick={() => setAIUsagePeriod('month')}>本月</button><button type="button" className={aiUsagePeriod === 'all' ? 'active' : ''} onClick={() => setAIUsagePeriod('all')}>累计</button></div></div>
         {aiUsageLoading && !aiUsage ? <div className="my-ai-usage-loading"><LoaderCircle size={16} className="spin"/> 正在汇总本地用量…</div> : <>
-          <div className="my-ai-usage-cost"><span><Coins size={17}/>估算金额</span><b>{new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(aiUsage?.estimatedCostUsd ?? 0)}</b></div>
+          <div className="my-ai-usage-cost my-ai-usage-balance"><span><Coins size={17}/>DeepSeek 当前可用余额</span><b aria-live="polite">{aiBalanceLoading ? <LoaderCircle size={16} className="spin"/> : aiBalance?.balanceCny !== null && aiBalance?.balanceCny !== undefined ? `¥${new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(aiBalance.balanceCny))}` : '—'}</b>{!aiBalanceLoading && (aiBalanceError || !aiBalance || aiBalance.balanceCny === null) && <small>{aiBalanceError || '未返回人民币余额'}</small>}<button type="button" onClick={() => void refreshAIBalance()} disabled={aiBalanceLoading}>{aiBalanceLoading ? '读取中' : '刷新余额'}</button></div>
           <div className="my-ai-usage-metrics">
             <article><span>AI 请求</span><b>{aiUsage?.requests ?? 0}<small> 次</small></b></article>
             <article><span>模型 Token</span><b>{((aiUsage?.inputTokens ?? 0) + (aiUsage?.outputTokens ?? 0)).toLocaleString()}<small> 个</small></b></article>
@@ -324,7 +336,7 @@ export function LibraryPage({ book, books, stats, practiceDays, profile, onProfi
             <article><span>语音识别</span><b>{Math.round(aiUsage?.asrSeconds ?? 0).toLocaleString()}<small> 秒</small></b></article>
             <article><span>语音朗读</span><b>{Math.round(aiUsage?.ttsCharacters ?? 0).toLocaleString()}<small> 字符</small></b></article>
           </div>
-          <p className="my-ai-usage-note">金额根据本机记录的 Token、OCR 页数和语音用量估算；文件解析 {aiUsage?.unpricedRequests ?? 0} 次因服务商未返回页数，暂未计入金额。价格可能变动，最终账单以 DeepSeek 为准。</p>
+          <p className="my-ai-usage-note">上方为 DeepSeek 当前人民币可用余额，不随本月/累计筛选变化；下方统计本机记录的请求与用量。文件解析 {aiUsage?.unpricedRequests ?? 0} 次没有页数记录，无法统计对应识别页数。</p>
         </>}
       </section>
 

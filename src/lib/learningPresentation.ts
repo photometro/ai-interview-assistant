@@ -1,9 +1,10 @@
 import type { LearningPackage, LearningPresentation } from './api';
-import type { A2UIBlock, A2UILearningBlock } from './a2ui';
+import type { A2UIBlock, A2UILearningBlock, A2UISelectionTask } from './a2ui';
 
 type JsonRecord = Record<string, unknown>;
 type LearningQuestionContext = { question?: string; type?: string };
 type LearningPoint = { title: string; concept: string; body: string; reason: string; signal: string };
+const selectionTasks = new Set<A2UISelectionTask>(['core-principle', 'concept-list', 'causal-relation', 'ordered-process', 'parallel-evidence', 'scenario-application', 'comparison-boundary', 'concept-network', 'conditional-branch']);
 
 function asRecord(value: unknown): JsonRecord | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as JsonRecord : null;
@@ -40,6 +41,18 @@ function normalizeLearningBlock(value: unknown): A2UILearningBlock | null {
       const takeaway = readText(block.takeaway);
       return scenario && reasoning ? { type: 'example', title, scenario, reasoning, ...(takeaway ? { takeaway } : {}) } : null;
     }
+    case 'decision-tree': {
+      const decision = readText(block.decision);
+      const branches = Array.isArray(block.branches) ? block.branches.flatMap((value) => {
+        const branch = asRecord(value);
+        const condition = readText(branch?.condition);
+        const action = readText(branch?.action);
+        const reason = readText(branch?.reason);
+        return condition && action ? [{ condition, action, ...(reason ? { reason } : {}) }] : [];
+      }).slice(0, 4) : [];
+      const takeaway = readText(block.takeaway);
+      return decision && branches.length >= 2 && takeaway ? { type: 'decision-tree', title, decision, branches, takeaway } : null;
+    }
     case 'contrast': {
       const leftLabel = readText(block.leftLabel);
       const leftBody = readText(block.leftBody);
@@ -48,7 +61,7 @@ function normalizeLearningBlock(value: unknown): A2UILearningBlock | null {
       return leftLabel && leftBody && rightLabel && rightBody ? { type: 'contrast', title, leftLabel, leftBody, rightLabel, rightBody } : null;
     }
     case 'checklist': {
-      const items = Array.isArray(block.items) ? block.items.map(readText).filter(Boolean).slice(0, 4) : [];
+      const items = Array.isArray(block.items) ? block.items.map(readText).filter(Boolean).slice(0, 6) : [];
       return items.length >= 2 ? { type: 'checklist', title, items } : null;
     }
     case 'relationship-map': {
@@ -217,8 +230,10 @@ export function resolveLearningPresentation(pack: LearningPackage | null | undef
     case 'composition': {
       const blocks = Array.isArray(raw.blocks) ? raw.blocks.map(normalizeLearningBlock).filter((block): block is A2UILearningBlock => Boolean(block)).slice(0, 2) : [];
       const uniqueTypes = new Set(blocks.map((block) => block.type));
+      const inferenceNote = readText(raw.inferenceNote);
+      const selectionTask = typeof raw.selectionTask === 'string' && selectionTasks.has(raw.selectionTask as A2UISelectionTask) ? raw.selectionTask as A2UISelectionTask : undefined;
       return blocks.length && blocks.length === uniqueTypes.size
-        ? { mode: 'composition', rationale, blocks }
+        ? { mode: 'composition', rationale, blocks, ...(inferenceNote ? { inferenceNote } : {}), ...(selectionTask ? { selectionTask } : {}) }
         : inferFallbackPresentation(pack, question);
     }
     case 'sequence': {
@@ -307,9 +322,9 @@ export function resolveLearningPresentation(pack: LearningPackage | null | undef
   }
 }
 
-export function resolveLearningSurfacePlan(pack: LearningPackage | null | undefined, question: LearningQuestionContext = {}): { rationale: string; blocks: A2UIBlock[] } {
+export function resolveLearningSurfacePlan(pack: LearningPackage | null | undefined, question: LearningQuestionContext = {}): { rationale: string; blocks: A2UIBlock[]; inferenceNote?: string } {
   const presentation = resolveLearningPresentation(pack, question);
-  if (presentation.mode === 'composition') return { rationale: presentation.rationale, blocks: presentation.blocks };
+  if (presentation.mode === 'composition') return { rationale: presentation.rationale, blocks: presentation.blocks, ...(presentation.inferenceNote ? { inferenceNote: presentation.inferenceNote } : {}) };
 
   const block: A2UIBlock = (() => {
     switch (presentation.mode) {

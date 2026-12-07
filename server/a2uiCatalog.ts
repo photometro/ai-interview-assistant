@@ -2,12 +2,30 @@ import { z } from 'zod';
 
 const shortText = (max: number) => z.string().trim().min(1).max(max);
 
+export const a2uiSelectionTaskSchema = z.enum([
+  'core-principle', 'concept-list', 'causal-relation', 'ordered-process',
+  'parallel-evidence', 'scenario-application', 'comparison-boundary', 'concept-network', 'conditional-branch',
+]);
+
+const selectionTaskBlock: Record<z.infer<typeof a2uiSelectionTaskSchema>, string> = {
+  'core-principle': 'callout',
+  'concept-list': 'checklist',
+  'causal-relation': 'relationship-map',
+  'ordered-process': 'steps',
+  'parallel-evidence': 'checklist',
+  'scenario-application': 'example',
+  'comparison-boundary': 'contrast',
+  'concept-network': 'relationship-map',
+  'conditional-branch': 'decision-tree',
+};
+
 const learningSurfaceBlockSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('callout'), title: shortText(48), body: shortText(420), tone: z.enum(['insight', 'caution', 'practice']).optional() }),
   z.object({ type: z.literal('steps'), title: shortText(48), items: z.array(z.object({ title: shortText(48), body: shortText(180), reason: shortText(140).optional(), signal: shortText(120).optional() })).min(2).max(4) }),
   z.object({ type: z.literal('example'), title: shortText(48), scenario: shortText(200), reasoning: shortText(220), takeaway: shortText(140).optional() }),
+  z.object({ type: z.literal('decision-tree'), title: shortText(48), decision: shortText(140), branches: z.array(z.object({ condition: shortText(120), action: shortText(180), reason: shortText(120).optional() })).min(2).max(4), takeaway: shortText(140) }),
   z.object({ type: z.literal('contrast'), title: shortText(48), leftLabel: shortText(32), leftBody: shortText(180), rightLabel: shortText(32), rightBody: shortText(180) }),
-  z.object({ type: z.literal('checklist'), title: shortText(48), items: z.array(shortText(140)).min(2).max(4) }),
+  z.object({ type: z.literal('checklist'), title: shortText(48), items: z.array(shortText(140)).min(2).max(6) }),
   z.object({
     type: z.literal('relationship-map'), title: shortText(48), focus: shortText(140),
     nodes: z.array(z.object({ title: shortText(48), body: shortText(160) })).min(2).max(4),
@@ -22,14 +40,32 @@ const learningSurfaceBlockSchema = z.discriminatedUnion('type', [
   }),
 ]);
 
-export const a2uiLearningPresentationSchema = z.object({
+const learningPresentationBaseSchema = z.object({
   mode: z.literal('composition'),
   rationale: shortText(72),
   blocks: z.array(learningSurfaceBlockSchema).min(1).max(2),
-}).superRefine((presentation, context) => {
+  inferenceNote: shortText(180).optional(),
+  selectionTask: a2uiSelectionTaskSchema.optional(),
+});
+
+function validatePresentation(presentation: z.infer<typeof learningPresentationBaseSchema>, context: z.RefinementCtx) {
   const types = presentation.blocks.map((block) => block.type);
   if (new Set(types).size !== types.length) {
     context.addIssue({ code: 'custom', path: ['blocks'], message: '两个讲解组件不能重复类型。' });
+  }
+  if (presentation.selectionTask) {
+    const expected = selectionTaskBlock[presentation.selectionTask];
+    if (presentation.blocks[0]?.type !== expected) {
+      context.addIssue({ code: 'custom', path: ['blocks', 0, 'type'], message: `认知任务 ${presentation.selectionTask} 必须使用 ${expected} 作为主组件。` });
+    }
+  }
+}
+
+export const a2uiLearningPresentationSchema = learningPresentationBaseSchema.superRefine(validatePresentation);
+export const a2uiGeneratedLearningPresentationSchema = learningPresentationBaseSchema.extend({ selectionTask: a2uiSelectionTaskSchema }).superRefine((presentation, context) => {
+  validatePresentation(presentation, context);
+  if (presentation.blocks.length !== 1) {
+    context.addIssue({ code: 'custom', path: ['blocks'], message: '组件编排只保留一个主理解组件。' });
   }
 });
 
@@ -94,7 +130,7 @@ export function adaptLegacyLearningPresentation(value: unknown, explanation: str
       break;
     }
     case 'checklist': {
-      const items = Array.isArray(raw.items) ? raw.items.map((entry) => text(entry, 140)).filter(Boolean).slice(0, 4) : [];
+      const items = Array.isArray(raw.items) ? raw.items.map((entry) => text(entry, 140)).filter(Boolean).slice(0, 6) : [];
       if (items.length >= 2) block = { type: 'checklist', title: '抓住并列判断条件', items };
       break;
     }

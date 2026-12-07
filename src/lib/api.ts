@@ -1,8 +1,8 @@
 import type { UserProfile } from './profile';
 import type { HomeTheme } from './homeTheme';
-import type { A2UILearningBlock, LearningSurfaceDefinition } from './a2ui';
+import type { A2UILearningBlock, A2UISelectionTask, LearningSurfaceDefinition } from './a2ui';
 
-export type { A2UIBlock, A2UIComponent, A2UILearningBlock, A2UISurface, LearningSurfaceDefinition } from './a2ui';
+export type { A2UIBlock, A2UIComponent, A2UILearningBlock, A2UISelectionTask, A2UISurface, LearningSurfaceDefinition } from './a2ui';
 
 export type Mastery = 'new' | 'weak' | 'fuzzy' | 'known';
 export type QuestionType = 'knowledge' | 'scenario' | 'experience' | 'other';
@@ -15,7 +15,7 @@ export type LearningPresentation =
   | { mode: 'contrast'; rationale: string; leftLabel: string; leftBody: string; rightLabel: string; rightBody: string }
   | { mode: 'checklist'; rationale: string; items: string[] }
   | { mode: 'insight'; rationale: string; body: string }
-  | { mode: 'composition'; rationale: string; blocks: A2UILearningBlock[] };
+  | { mode: 'composition'; rationale: string; blocks: A2UILearningBlock[]; inferenceNote?: string; selectionTask?: A2UISelectionTask };
 export type LearningRecallCheck = { prompt: string; hint: string; successSignal: string };
 export type LearningPackage = {
   version: 1;
@@ -63,6 +63,7 @@ export type InterviewSession = { id: string; role: string; bookId: string; statu
 export type AppPreferences = { homeTheme: HomeTheme; hasStoredHomeTheme: boolean };
 export type LearningPlan = { practiceGroupSize: 3 | 5 | 8 | 10; initialPreparationGroups: 0 | 1 | 2 | 3 };
 export type AIUsage = { period: 'month' | 'all'; requests: number; inputTokens: number; outputTokens: number; cacheHitTokens: number; cacheMissTokens: number; ocrPages: number; asrSeconds: number; ttsCharacters: number; estimatedCostUsd: number; unpricedRequests: number; updatedAt: string };
+export type AIAccountBalance = { isAvailable: boolean; balanceCny: string | null; updatedAt: string };
 
 const request = async <T>(url: string, init?: RequestInit): Promise<T> => {
   const response = await fetch(url, { ...init, headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers } });
@@ -93,6 +94,7 @@ export const api = {
   getSettings: () => request<{ deepseekConfigured: boolean; model: string; baseUrl: string } & LearningPlan>('/api/settings'),
   saveLearningPlan: (plan: LearningPlan) => request<LearningPlan>('/api/settings/learning-plan', { method: 'PUT', body: JSON.stringify(plan) }),
   getAIUsage: (period: 'month' | 'all') => request<AIUsage>(`/api/ai/usage?period=${period}`),
+  getAIAccountBalance: () => request<AIAccountBalance>('/api/ai/balance'),
   getPreferences: () => request<AppPreferences>('/api/preferences'),
   saveHomeTheme: (homeTheme: HomeTheme) => request<{ homeTheme: HomeTheme }>('/api/preferences/home-theme', { method: 'PUT', body: JSON.stringify({ homeTheme }) }),
   saveApiKey: (apiKey: string) => request<{ deepseekConfigured: boolean }>('/api/settings/api-key', { method: 'PUT', body: JSON.stringify({ apiKey }) }),

@@ -17,6 +17,7 @@ function tutorSurfaceKind(surface: A2UISurface | null): string {
     LearningCallout: '核心原理',
     LearningSteps: '步骤推演',
     LearningExample: '场景示例',
+    LearningDecisionTree: '条件分支',
     LearningContrast: '边界对照',
     LearningChecklist: '判断清单',
     LearningRelationshipMap: '关系图解',
@@ -94,7 +95,7 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
     load.then(({ list, groupSize }) => {
       if (!alive) return;
       const randomized = reviewMode ? list as Question[] : [...list as Question[]].sort(() => Math.random() - 0.5);
-      const readyOrQueued = randomized.filter((question) => !reviewMode && !question.learningPackage && (question.preparedLearningPackage || question.learningPreparationStatus === 'queued' || question.learningPreparationStatus === 'processing'));
+      const readyOrQueued = randomized.filter((question) => !reviewMode && Boolean(question.learningPackage || question.preparedLearningPackage || question.learningPreparationStatus === 'queued' || question.learningPreparationStatus === 'processing' || question.learningPreparationStatus === 'failed'));
       const preparedIds = new Set(readyOrQueued.map((question) => question.id));
       const ordered = [...readyOrQueued, ...randomized.filter((question) => !preparedIds.has(question.id))];
       const selected = ordered.slice(0, groupSize);
@@ -103,7 +104,7 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
       setNextGroup([]);
       pendingNextGroupIdsRef.current = [];
       groupCompletionRef.current = false;
-      const idsToQueue = !reviewMode ? selected.filter((question) => !question.learningPackage && !question.preparedLearningPackage).map((question) => question.id) : [];
+      const idsToQueue = !reviewMode ? selected.filter((question) => !question.learningPackage && !question.preparedLearningPackage && question.learningPreparationStatus !== 'failed').map((question) => question.id) : [];
       const queueIds = new Set(idsToQueue);
       setQuestions(selected.map((question) => queueIds.has(question.id) ? { ...question, learningPreparationStatus: 'queued', learningPreparationError: null } : question));
       if (idsToQueue.length) {
@@ -188,6 +189,8 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
   const currentPackageError = current && !activePackage ? packageErrors[current.id] ?? current.learningPreparationError ?? null : null;
   const packageGenerating = Boolean(current && packageBusy && packageGenerationFor === current.id);
   const preparationStatus = current?.learningPreparationStatus ?? null;
+  const nextGroupPendingCount = nextGroup.filter((question) => !question.learningPackage && !question.preparedLearningPackage && (question.learningPreparationStatus === 'queued' || question.learningPreparationStatus === 'processing')).length;
+  const nextGroupFailedCount = nextGroup.filter((question) => !question.learningPackage && !question.preparedLearningPackage && question.learningPreparationStatus === 'failed').length;
   const currentTutorMessages = current ? tutorMessagesByQuestion[current.id] ?? [] : [];
   const tutorTurns = currentTutorMessages.reduce<TutorThreadTurn[]>((turns, message) => {
     if (message.role === 'user') turns.push({ question: message, answer: null });
@@ -205,7 +208,7 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
   const latestTutorAssistantMessage = [...currentTutorMessages].reverse().find((message) => message.role === 'assistant') ?? null;
   const presentation: LearningPresentation = resolveLearningPresentation(activePackage, current);
   const learningSurfacePlan = resolveLearningSurfacePlan(activePackage, current);
-  const a2uiLearningSurface = createA2UISurface('本题理解', learningSurfacePlan.blocks, `${current?.id ?? 'question'}-learning`, learningSurfacePlan.rationale);
+  const a2uiLearningSurface = createA2UISurface('本题理解', learningSurfacePlan.blocks, `${current?.id ?? 'question'}-learning`, learningSurfacePlan.rationale, learningSurfacePlan.inferenceNote);
   const a2uiTutorStartSurface = createA2UISurface('继续探索本题', [{
     type: 'prompt-choices',
     title: '选择一种方式继续理解',
@@ -394,13 +397,15 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
     groupCompletionRef.current = true;
     const batch = remainingQuestions.slice(0, practiceGroupSize);
     if (!batch.length) return;
-    const ids = batch.map(question => question.id);
-    pendingNextGroupIdsRef.current = ids;
+    const batchIds = batch.map(question => question.id);
+    const idsToQueue = batch.filter((question) => !question.learningPackage && !question.preparedLearningPackage && question.learningPreparationStatus !== 'failed').map((question) => question.id);
+    pendingNextGroupIdsRef.current = batchIds;
     setRemainingQuestions(items => items.slice(batch.length));
-    setNextGroup(batch.map(question => question.learningPackage || question.preparedLearningPackage ? question : { ...question, learningPreparationStatus: 'queued', learningPreparationError: null }));
-    setNextGroupPreparing(true);
-    void api.queueLearningPreparations(ids).then(({ preparations }) => {
-      if (pendingNextGroupIdsRef.current.join(',') !== ids.join(',')) return;
+    setNextGroup(batch.map(question => question.learningPackage || question.preparedLearningPackage || question.learningPreparationStatus === 'failed' ? question : { ...question, learningPreparationStatus: 'queued', learningPreparationError: null }));
+    setNextGroupPreparing(idsToQueue.length > 0);
+    if (!idsToQueue.length) return;
+    void api.queueLearningPreparations(idsToQueue).then(({ preparations }) => {
+      if (pendingNextGroupIdsRef.current.join(',') !== batchIds.join(',')) return;
       const byId = new Map(preparations.map(preparation => [preparation.questionId, preparation]));
       setNextGroup(items => items.map(question => {
         const preparation = byId.get(question.id);
@@ -415,11 +420,11 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
         return next;
       });
     }).catch(error => {
-      if (pendingNextGroupIdsRef.current.join(',') !== ids.join(',')) return;
+      if (pendingNextGroupIdsRef.current.join(',') !== batchIds.join(',')) return;
       const message = error instanceof Error ? error.message : '后台预生成暂不可用。';
-      setNextGroup(items => items.map(question => ids.includes(question.id) ? { ...question, learningPreparationStatus: 'failed', learningPreparationError: message } : question));
+      setNextGroup(items => items.map(question => idsToQueue.includes(question.id) ? { ...question, learningPreparationStatus: 'failed', learningPreparationError: message } : question));
     }).finally(() => {
-      if (pendingNextGroupIdsRef.current.join(',') === ids.join(',')) setNextGroupPreparing(false);
+      if (pendingNextGroupIdsRef.current.join(',') === batchIds.join(',')) setNextGroupPreparing(false);
     });
   };
 
@@ -488,7 +493,7 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
       <div className="finish-mark"><Sparkles size={23}/></div>
       <span className="finish-eyebrow">{reviewMode ? '复习完成' : '这一组练完了'}</span>
       <h1>{questions.length ? nextGroup.length ? '这一组完成了。' : '今天的练习，已经记下。' : '暂时没有到期的题。'}</h1>
-      <p>{questions.length ? nextGroup.length ? `已完成 ${questions.length} 道题。下一组有 ${nextGroup.length} 道，AI 练习包正在后台准备。` : `你完成了 ${questions.length} 道题。可以返回首页，之后再继续。` : reviewMode ? '先回到练习场，挑一个主题继续熟悉。' : '导入一份自己的面试资料，开始做第一组练习。'}</p>
+      <p>{questions.length ? nextGroup.length ? `已完成 ${questions.length} 道题。${!configured && nextGroupPendingCount ? `下一组有 ${nextGroup.length} 道；AI 尚未配置，你仍可用本地资料继续练习。` : nextGroupFailedCount ? `下一组有 ${nextGroup.length} 道，其中 ${nextGroupFailedCount} 道 AI 生成失败；仍可继续练习，也可逐题手动重试。` : nextGroupPendingCount ? `下一组有 ${nextGroup.length} 道，AI 正在后台准备 ${nextGroupPendingCount} 道；你可以等待，也可以继续。` : `下一组 ${nextGroup.length} 道已准备好。`}` : `你完成了 ${questions.length} 道题。可以返回首页，之后再继续。` : reviewMode ? '先回到练习场，挑一个主题继续熟悉。' : '导入一份自己的面试资料，开始做第一组练习。'}</p>
       {questions.length > 0 && <div className="finish-reward"><Sparkles size={17}/><b>本组练习能量 +{questions.length * 5} XP</b></div>}
       <div className="finish-actions"><button className="practice-text-action" onClick={onBack}>返回首页</button>{nextGroup.length > 0 && <button className="practice-text-action practice-continue-group" onClick={continueNextGroup} disabled={nextGroupPreparing}>{nextGroupPreparing ? <><LoaderCircle size={15} className="spin"/> 正在准备下一组</> : <>继续下一组 · {nextGroup.length} 题 <RotateCcw size={15}/></>}</button>}</div>
     </div>
@@ -518,6 +523,7 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
         {phase === 'learn' && <section className="practice-stage-body practice-learning-body" aria-label="理解题目">
           {activePackage
             ? <>
+              {activePackage.requiresReview && <p className="practice-ai-verification-note" role="note"><AlertCircle size={15}/>原资料没有官方答案；以下 AI 讲解与建议结论请结合可信资料核对。</p>}
               <A2UISurfaceView surface={a2uiLearningSurface} className="practice-learning-surface" hideHeader onCoachPrompt={configured ? selectLearningCoachPrompt : undefined} coachDisabled={!configured} coachBusy={currentTutorBusy}/>
             </>
             : !configured
@@ -539,8 +545,8 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
                       : configured
                         ? '当前题目还没有可用的 AI 理解内容，可使用下方按钮重新生成，也可以先按本地提示继续自测。'
                         : '这道题目前只有题库资料；配置 AI 服务后，系统才能生成适合本题的理解过程。'}</p>
-                {currentPackageError && configured && <button type="button" className="practice-learning-retry" onClick={() => void generatePackage()} disabled={packageBusy}>{packageBusy ? '正在重试…' : '重新生成理解过程'}</button>}
-                {!activePackage && configured && !currentPackageError && !packageGenerating && preparationStatus !== 'queued' && preparationStatus !== 'processing' && <button type="button" className="practice-learning-retry" onClick={() => void generatePackage()} disabled={packageBusy}>{packageBusy ? '正在生成…' : '生成理解过程'}</button>}
+                {currentPackageError && configured && <button type="button" className="practice-learning-retry" onClick={() => void generatePackage()} disabled={packageBusy} title="此操作会再次调用 AI，并可能产生 API 用量">{packageBusy ? '正在重试…' : '重新生成理解过程'}</button>}
+                {!activePackage && configured && !currentPackageError && !packageGenerating && preparationStatus !== 'queued' && preparationStatus !== 'processing' && <button type="button" className="practice-learning-retry" onClick={() => void generatePackage()} disabled={packageBusy} title="此操作会调用 AI，并可能产生 API 用量">{packageBusy ? '正在生成…' : '生成理解过程'}</button>}
               </div>
               </article>
               <A2UISurfaceView surface={offlineLearningSurface} className="practice-learning-surface practice-learning-fallback-surface"/>
@@ -561,6 +567,7 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
 
         {phase === 'recognize' && <section className="practice-stage-body" aria-label="检验理解">
           <div className="practice-stage-heading"><h2>{activePackage?.quiz?.prompt ?? '不看参考答案，你能解释本题的关键判断吗？'}</h2><p>{activePackage?.quiz ? '选一个最合适的答案，查看解析；完成选择后进入自己的回答。' : '先在心里回答 AI 提出的问题，再诚实选择当前把握。选择后才能进入口述。'}</p></div>
+          {activePackage?.requiresReview && <p className="practice-ai-verification-note" role="note"><AlertCircle size={15}/>原资料没有官方答案；AI 自测题的判分与解析仅供参考。</p>}
           {activePackage?.quiz ? <div className="practice-choice-list" role="radiogroup" aria-label={activePackage.quiz.prompt}>
             {activePackage.quiz.options.map((option) => {
               const selected = selectedChoice === option.id;
@@ -584,6 +591,7 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
 
         {phase === 'answer' && <section className="practice-stage-body practice-answer-body" aria-label="用自己的话回答">
           <div className="practice-stage-heading"><h2>用自己的话回答</h2><p>{activePackage?.answerStructure ?? `先写下自己的回答，再看参考思路。本组共 ${questions.length} 题，完成后结束这一轮练习。`}</p></div>
+          {activePackage?.requiresReview && <p className="practice-ai-verification-note" role="note"><AlertCircle size={15}/>原资料没有官方答案；展示的 AI 建议答案是学习线索，请勿当作标准答案。</p>}
           <A2UISurfaceView surface={a2uiAnswerSurface} className="a2ui-answer-surface"/>
           <section className="answer-writing-panel" aria-label="输入你的面试回答">
             <div className="answer-writing-head"><span>你的回答</span><span className="answer-length">{answer.length} 字</span></div>
@@ -628,7 +636,7 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
         </section>}
         {currentPackageError && phase !== 'learn' && <div className="practice-package-error" role="alert">
           <div><b><AlertCircle size={15}/> AI 生成失败</b><p>{currentPackageError}</p></div>
-          <button type="button" onClick={() => void generatePackage()} disabled={packageBusy || !configured}>{packageBusy ? '正在重试…' : '重试生成'}</button>
+          <button type="button" onClick={() => void generatePackage()} disabled={packageBusy || !configured} title="此操作会再次调用 AI，并可能产生 API 用量">{packageBusy ? '正在重试…' : '重试生成'}</button>
         </div>}
 
         {phase === 'learn' && current && configured && <section id="practice-expansion-shell" className={`practice-expansion-shell ${expansionOpen ? 'is-expanded' : ''}`} aria-label="本题 AI 补充讲解">

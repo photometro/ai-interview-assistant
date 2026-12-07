@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { ArrowLeft, BookOpenCheck, Home, LoaderCircle, Settings, Sparkles, X } from 'lucide-react';
 import { api, type Dashboard } from './lib/api';
 import { HomePage } from './HomePage';
-import { ImportPage } from './ImportPage';
-import { LibraryPage } from './LibraryPage';
-import { PracticePage } from './PracticePage';
-import { InterviewPage } from './InterviewPage';
-import { SettingsPage } from './SettingsPage';
 import { LEGACY_HOME_THEME_STORAGE_KEY, isHomeTheme, type HomeTheme } from './lib/homeTheme';
 import { deriveDynamicColorTheme } from './lib/dynamicColorTheme';
 import { DEFAULT_PROFILE, type UserProfile } from './lib/profile';
+
+const ImportPage = lazy(() => import('./ImportPage').then(({ ImportPage: page }) => ({ default: page })));
+const LibraryPage = lazy(() => import('./LibraryPage').then(({ LibraryPage: page }) => ({ default: page })));
+const PracticePage = lazy(() => import('./PracticePage').then(({ PracticePage: page }) => ({ default: page })));
+const InterviewPage = lazy(() => import('./InterviewPage').then(({ InterviewPage: page }) => ({ default: page })));
+const SettingsPage = lazy(() => import('./SettingsPage').then(({ SettingsPage: page }) => ({ default: page })));
 
 function sampleHomeThemeAppearance(theme: HomeTheme) {
   const sampler = document.createElement('div');
@@ -217,7 +218,9 @@ export default function App() {
       </header>}
 
       <main id="main-content" className={`content-area ${page === 'home' ? 'home-canvas' : ''} ${page === 'practice' || page === 'review' || page === 'interview' ? 'wide-content' : ''}`} aria-label={pageTitle}>
-        {content}
+        <Suspense fallback={<div className="app-loading app-route-loading" role="status"><LoaderCircle className="spin" size={20}/><p>正在载入页面…</p></div>}>
+          {content}
+        </Suspense>
       </main>
 
 

@@ -9,7 +9,7 @@ type Sample = { title: string; sourceName: string; originalTitle: string; catego
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
-const dataDir = path.join(root, 'data');
+const dataDir = process.env.INTERVIEW_DATA_DIR ? path.resolve(process.env.INTERVIEW_DATA_DIR) : path.join(root, 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 const db = new Database(path.join(dataDir, 'interview-practice.sqlite'));
 db.pragma('journal_mode = WAL');

@@ -718,12 +718,38 @@ app.post('/api/ai/questions/:questionId/tutor',async(req,res)=>{
   const question=db.prepare('SELECT id,question,answer,type,source_excerpt sourceExcerpt,learning_package_json learningPackageJson FROM questions WHERE id=?').get(req.params.questionId) as any;
   if(!question){res.status(404).json({error:'题目不存在。'});return;}
   const pack=p.data.learningPackage??parseLearningPackage(question.learningPackageJson);
+  const latestUserMessage=[...p.data.messages].reverse().find(message=>message.role==='user')?.content??'';
+  const requestsExample=/看(?:一个|个)?(?:实际|具体)?(?:的)?例子|(?:举|给|提供|展示)(?:我|一个|个)?(?:实际|具体)?(?:的)?例子|构造一个具体.{0,16}例子|以.{0,12}为例/.test(latestUserMessage);
+  const requestsBoundary=/判断边界|适用条件|不适用|什么条件下成立|成立条件|对照方式/.test(latestUserMessage);
+  const requestsSimple=/换个简单说法|更简单、少术语|不超过 160 字/.test(latestUserMessage);
+  const requestedMode=requestsExample?'example':requestsBoundary?'contrast':requestsSimple?'simple':null;
   const learningContext={
     question:question.question,
     type:question.type,
     referenceAnswer:String(question.answer??''),
     sourceExcerpt:String(question.sourceExcerpt??'').slice(0,3000),
      lesson:pack?{purpose:pack.purpose,explanation:pack.explanation,answerStructure:pack.answerStructure,keyPoints:pack.keyPoints,keyPointDetails:pack.keyPointDetails,keyPointReasons:pack.keyPointReasons,keyPointChecks:pack.keyPointChecks,presentation:pack.presentation}:null
+  };
+  const makeLocalTutorFallback=()=>{
+    const fallbackSource=[
+      ...(Array.isArray(pack?.keyPoints)?pack.keyPoints:[]),
+      ...(Array.isArray(pack?.keyPointDetails)?pack.keyPointDetails:[]),
+      pack?.answerStructure,
+      pack?.explanation,
+      question.answer,
+      question.sourceExcerpt,
+    ].map(value=>String(value??'').trim()).filter(Boolean).join('；');
+    const subject=String(question.question??'本题内容').replace(/[?？]+$/,'').slice(0,72);
+    const supported=fallbackSource.slice(0,280)||'本题题库没有保存更多参考内容，请以导入资料为准。';
+    const fallbackBlock=requestedMode==='example'
+      ? {type:'example',title:'把资料放进一个情境',scenario:`假设遇到一个与“${subject}”有关的工作情境（示意，不代表真实单位制度）。`,reasoning:`对照本题资料逐项判断：${supported}`,takeaway:'把资料中的判断应用到情境；资料没有说明的规则回到原文或单位流程核实。'}
+      : requestedMode==='contrast'
+        ? {type:'contrast',title:'资料依据与待核实边界',leftLabel:'资料明确支持',leftBody:supported.slice(0,220),rightLabel:'需要另行核实',rightBody:'本题资料未明确支持的规则、阈值或单位制度，不据此下结论；回到原文或实际流程确认。'}
+        : {type:'callout',title:'本题核心意思',body:(String(pack?.explanation??question.answer??question.sourceExcerpt??'先抓住题目要解决的核心问题，再用资料确认依据。').trim()).slice(0,160),tone:'insight'};
+    return {
+      reply:'AI 本次没有返回可用讲解，我先依据本题已导入的资料整理一版；涉及未说明的内容，请回到原文核实。',
+      surface:{version:1 as const,title:'按本题资料整理',blocks:[fallbackBlock]}
+    };
   };
   try{
     const tutorMessages=[
@@ -756,11 +782,6 @@ app.post('/api/ai/questions/:questionId/tutor',async(req,res)=>{
     let parsedData=parsed.data;
     let surface=learningA2UISurfaceSchema.safeParse(parsedData.surface);
     let surfaceOrigin:'ai'|'local-fallback'='ai';
-    const latestUserMessage=[...p.data.messages].reverse().find(message=>message.role==='user')?.content??'';
-    const requestsExample=/看(?:一个|个)?(?:实际|具体)?(?:的)?例子|(?:举|给|提供|展示)(?:我|一个|个)?(?:实际|具体)?(?:的)?例子|构造一个具体.{0,16}例子|以.{0,12}为例/.test(latestUserMessage);
-    const requestsBoundary=/判断边界|适用条件|不适用|什么条件下成立|成立条件|对照方式/.test(latestUserMessage);
-    const requestsSimple=/换个简单说法|更简单、少术语|不超过 160 字/.test(latestUserMessage);
-    const requestedMode=requestsExample?'example':requestsBoundary?'contrast':requestsSimple?'simple':null;
     const matchesRequestedMode=(value:unknown,reply:string)=>requestedMode===null||requestedMode==='example'&&isConcreteExampleSurface(value)||requestedMode==='contrast'&&isBoundaryContrastSurface(value)||requestedMode==='simple'&&isConciseSimplificationSurface(value,reply);
     if(requestedMode&&!matchesRequestedMode(parsedData.surface,parsedData.reply)){
       const retryInstructions={
@@ -778,30 +799,20 @@ app.post('/api/ai/questions/:questionId/tutor',async(req,res)=>{
         parsedData=retryParsed.data;
         surface=retrySurface;
       }else{
-        const fallbackSource=[
-          ...(Array.isArray(pack?.keyPoints)?pack.keyPoints:[]),
-          ...(Array.isArray(pack?.keyPointDetails)?pack.keyPointDetails:[]),
-          pack?.answerStructure,
-          pack?.explanation,
-          question.answer,
-          question.sourceExcerpt,
-        ].map(value=>String(value??'').trim()).filter(Boolean).join('；');
-        const subject=String(question.question??'本题内容').replace(/[?？]+$/,'').slice(0,72);
-        const supported=fallbackSource.slice(0,280)||'本题题库没有保存更多参考内容，请以导入资料为准。';
-        const fallbackBlock=requestedMode==='example'
-          ? {type:'example',title:'把资料放进一个情境',scenario:`假设遇到一个与“${subject}”有关的工作情境（示意，不代表真实单位制度）。`,reasoning:`对照本题资料逐项判断：${supported}`,takeaway:'把资料中的判断应用到情境；资料没有说明的规则回到原文或单位流程核实。'}
-          : requestedMode==='contrast'
-            ? {type:'contrast',title:'资料依据与待核实边界',leftLabel:'资料明确支持',leftBody:supported.slice(0,220),rightLabel:'需要另行核实',rightBody:'本题资料未明确支持的规则、阈值或单位制度，不据此下结论；回到原文或实际流程确认。'}
-            : {type:'callout',title:'本题核心意思',body:(String(pack?.explanation??question.answer??question.sourceExcerpt??'先抓住题目要解决的核心问题，再用资料确认依据。').trim()).slice(0,160),tone:'insight'};
-        const fallbackSurface={version:1 as const,title:'按本题资料整理',blocks:[fallbackBlock]};
-        parsedData={reply:'AI 本次没有按所选形式返回完整卡片，我先依据本题已导入的资料整理一版；涉及未说明的规则，请回到原文核实。',surface:fallbackSurface};
-        surface=learningA2UISurfaceSchema.safeParse(fallbackSurface);
+        const fallback=makeLocalTutorFallback();
+        parsedData=fallback;
+        surface=learningA2UISurfaceSchema.safeParse(fallback.surface);
         surfaceOrigin='local-fallback';
       }
     }
     const validSurface=surface.success&&hasValidTutorSurface(parsedData.surface)?surface.data:null;
     res.json({reply:parsedData.reply,surface:validSurface?createA2UISurface(validSurface.title,validSurface.blocks as A2UIBlock[],`tutor-${randomUUID()}`):null,surfaceOrigin});
-  }catch(e){res.status(502).json({error:errorMessage(e)});}
+  }catch{
+    const fallback=makeLocalTutorFallback();
+    const fallbackSurface=learningA2UISurfaceSchema.safeParse(fallback.surface);
+    if(!fallbackSurface.success){res.status(502).json({error:'AI 暂时不可用，本题也缺少可用的本地参考资料。'});return;}
+    res.json({reply:fallback.reply,surface:createA2UISurface(fallbackSurface.data.title,fallbackSurface.data.blocks as A2UIBlock[],`tutor-${randomUUID()}`),surfaceOrigin:'local-fallback'});
+  }
 });
 app.put('/api/questions/:questionId/learning-package',(req,res)=>{
   const current=db.prepare('SELECT id FROM questions WHERE id=?').get(req.params.questionId);

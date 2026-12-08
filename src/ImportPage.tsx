@@ -2,15 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowLeft, ArrowRight, Check, FileText, LoaderCircle, Plus, Trash2, UploadCloud, Layers3, Sparkles } from 'lucide-react';
 import { api, type AIImportAnswerSuggestion, type AIImportQuestion, type AIImportReviewFinding, type LearningPlan, type QuestionType } from './lib/api';
 import { inferImportQuestionType, parseDocument, type ParsedDocument } from './lib/importDocument';
-import { AI_SUGGESTED_ANSWER_REVIEW_TAG, applyAISuggestedAnswer, filterImportBatchScopeWarnings, filterImportedQuestions, inferImportCategoryFromSource, isQuestionCoveredByContext, normalizeImportText } from './lib/importQuality';
+import { AI_SUGGESTED_ANSWER_REVIEW_TAG, applyAISuggestedAnswer, filterImportBatchScopeWarnings, filterImportedQuestions, importQuestionTextKey, inferImportCategoryFromSource, matchExistingImportQuestion, normalizeImportText } from './lib/importQuality';
 
 const MAX_IMPORT_FILE_BYTES = 10 * 1024 * 1024;
-const importQuestionTextKey = (question: { question: string }) => {
-  const withoutOptions = question.question.normalize('NFKC').replace(/\r\n?/gu, '\n').split('\n')
-    .filter(line => !/^\s*[A-H][.)、．)）:：]\s*/iu.test(line)).join(' ');
-  return normalizeImportText(withoutOptions).replace(/^(?:(?:第\s*)?\d{1,4}\s*[.)、．）:：]|[（(【]\s*\d{1,4}\s*[)）】])\s*/u, '');
-};
-const importQuestionKey = (question: { question: string; category: string }) => `${importQuestionTextKey(question)}\u0000${normalizeImportText(question.category)}`;
+const importQuestionKey = (question: { question: string; category: string }) => [importQuestionTextKey(question.question), normalizeImportText(question.category)].join('\u0000');
 const comparableImportAnswer = (answer: string) => answer.normalize('NFKC')
   .replace(/^(?:(?:参考|标准|正确)?答案\s*[：:]\s*)/u, '')
   .replace(/[\s，。！？；：,.!?;:()[\]{}（）【】]/gu, '').toLocaleLowerCase();
@@ -92,20 +87,16 @@ export function ImportPage({ onDone, onCancel, configured }: Props) {
   const organizeWithAI = async () => {
     if (!draft?.rawText?.trim() || aiOrganizing) return;
     setError(''); setAiNote(''); setAiOrganizing(true); setAiAction('organize');
-    const existingKeys = new Set(draft.questions.map(importQuestionTextKey));
+    const existingKeys = new Set(draft.questions.map(importQuestionKey));
     try {
       const result = await api.organizeImport(fileName || '导入资料', draft.rawText);
       const aiQuestions = filterImportedQuestions(result.questions as AIImportQuestion[]).questions;
-      const currentByText = new Map<string, (typeof draft.questions)[number][]>();
-      for (const current of draft.questions) {
-        const key = importQuestionTextKey(current);
-        currentByText.set(key, [...(currentByText.get(key) ?? []), current]);
-      }
-      const answerUpdates = new Map<string, (typeof draft.questions)[number]>();
+      const answerUpdates = new Map<(typeof draft.questions)[number], (typeof draft.questions)[number]>();
       const additions: AIImportQuestion[] = [];
       let filledAnswers = 0;
       let answerDisagreements = 0;
       let ambiguousMatches = 0;
+      let categoryMismatches = 0;
       for (const rawQuestion of aiQuestions) {
         const question = {
           ...rawQuestion,
@@ -115,26 +106,33 @@ export function ImportPage({ onDone, onCancel, configured }: Props) {
           // cannot turn a generic knowledge prompt into a scenario by context drift.
           type: inferImportQuestionType(rawQuestion.question),
         };
-        const matches = currentByText.get(importQuestionTextKey(question)) ?? [];
-        const sameCategory = (item: typeof draft.questions[number]) => normalizeImportText(item.category) === normalizeImportText(question.category);
-        const exactMatches = matches.filter(sameCategory);
-        const exactCurrent = exactMatches.length === 1 ? exactMatches[0] : undefined;
-        const contextualMatches = exactCurrent ? [] : draft.questions.filter(item => sameCategory(item) && isQuestionCoveredByContext(question, item));
-        const current = exactCurrent ?? (contextualMatches.length === 1 ? contextualMatches[0] : undefined);
+        const currentCandidates = [...draft.questions, ...additions];
+        const matched = matchExistingImportQuestion(question, currentCandidates);
+        const current = matched.match;
         if (!current) {
-          if (contextualMatches.length > 1) ambiguousMatches += 1;
-          else if (!exactMatches.length) additions.push(question);
-        } else if (!current.answer.trim() && question.answer.trim()) {
-          answerUpdates.set(importQuestionTextKey(current), { ...current, answer: question.answer, sourceExcerpt: question.sourceExcerpt || current.sourceExcerpt });
+          if (matched.ambiguous) ambiguousMatches += 1;
+          else additions.push(question);
+          continue;
+        }
+        if (matched.categoryMismatch) categoryMismatches += 1;
+        if (!current.answer.trim() && question.answer.trim()) {
+          const updated = { ...current, answer: question.answer, sourceExcerpt: question.sourceExcerpt || current.sourceExcerpt };
+          const localCurrent = draft.questions.find(item => item === current);
+          if (localCurrent) answerUpdates.set(localCurrent, updated);
+          else {
+            const additionIndex = additions.findIndex(item => item === current);
+            if (additionIndex >= 0) additions[additionIndex] = updated;
+          }
           filledAnswers += 1;
         } else if (current.answer.trim() && question.answer.trim() && comparableImportAnswer(current.answer) !== comparableImportAnswer(question.answer)) {
           answerDisagreements += 1;
         }
       }
-      const updatedLocal = draft.questions.map(question => answerUpdates.get(importQuestionTextKey(question)) ?? question);
+      const updatedLocal = draft.questions.map(question => answerUpdates.get(question) ?? question);
       const merged = filterImportedQuestions([...updatedLocal, ...additions]);
-      const added = merged.questions.filter(question => !existingKeys.has(importQuestionTextKey(question))).length;
+      const added = merged.questions.filter(question => !existingKeys.has(importQuestionKey(question))).length;
       const aiWarnings = [...result.warnings];
+      if (categoryMismatches) aiWarnings.push(String(categoryMismatches) + ' 道 AI 候选与本机题干相同但分类不同；已保留本机分类，避免重复添加。');
       if (filledAnswers) aiWarnings.push(`AI 从原文补全了 ${filledAnswers} 道题的参考答案。`);
       if (answerDisagreements) aiWarnings.push(`${answerDisagreements} 道题的 AI 答案与本机结果不一致；保留本机答案，请对照原文核对。`);
       if (ambiguousMatches) aiWarnings.push(`${ambiguousMatches} 道 AI 候选题可能对应多张现有题卡，已跳过，避免误合并或重复添加。`);

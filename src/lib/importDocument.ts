@@ -8,16 +8,18 @@ export const inferImportQuestionType = (question: string): QuestionType => {
   const text = question.normalize('NFKC');
   const optionStart = text.search(/(?:^|\s)[A-H][.)、．)）:：](?=\s)/u);
   const stem = optionStart >= 0 ? text.slice(0, optionStart).trim() : text;
-  if (/(?:请|结合|谈谈|描述|分享|复盘|回忆).{0,20}(?:你|自己).{0,18}(?:经历|案例|经验)/u.test(stem)) return 'experience';
-  if (/(?:情景|场景|投诉|沟通|急躁|入职)/u.test(stem)
-    || /^(?:如果|假设|假如|当.{0,24}(?:时|发生)|遇到.{0,16}(?:问题|故障|异常|冲突|投诉))/u.test(stem)
-    || /(?:你会|应当如何|如何处理).{0,14}(?:故障|异常|冲突|投诉|反馈|问题|情况)/u.test(stem)
-    || /(?:用户|客户|患者|同事|团队).{0,16}(?:反馈|抱怨|拒绝|冲突|异常|故障|不满|投诉)/u.test(stem)) return 'scenario';
+  if (/(?:请|结合|谈谈|描述|分享|讲述|复盘|回忆).{0,20}(?:你|自己).{0,18}(?:经历|案例|经验)/u.test(stem)
+    || /(?:请|结合|谈谈|描述|分享|讲述|复盘|回忆).{0,40}(?:一次|一段|某次|相关的?|个人的?).{0,24}(?:经历|案例|经验)/u.test(stem)) return 'experience';
+  const describesSituation = /^(?:如果|假设|假如|遇到|面对)/u.test(stem)
+    || /(?:发生|出现|发现|反馈|表示|抱怨|拒绝|不一致|缺失|异常|冲突|故障|失败|报错|无法|投诉|要求|超出|临近上线|交接班|给药前|安全风险|重复|两次|多次|超时|变慢|中断|泄露|丢失|积压)/u.test(stem);
+  const asksForAction = /(?:你会|你应|应当|应该|如何|怎样|怎么).{0,16}(?:处理|处置|应对|沟通|排查|定位|恢复|补救|决策|升级|解决|核实|判断|安排|采取|协调|兼顾|平衡|区分|诊断|评估|避免|预防|验证|确认)/u.test(stem);
+  if ((describesSituation && asksForAction) || /情景题/u.test(stem)) return 'scenario';
   return 'knowledge';
 };
 const categoryName = (text: string) => text.replace(/^[一二三四五六七八九十]+[\s、.]+/, '').replace(/\s*\d+题\s*$/, '').replace(/\s*\d+至\d+题\s*$/, '').trim() || '未分类';
 const looksLikeQuestion = (text: string) => /[？?]\s*$/u.test(text) || /^(?:请|如何|怎么|为什么|哪些|什么|是否|能否|描述|说明|比较|谈谈|解释|简述|试述|分析|遇到|如果|当.*时)/u.test(text);
-const looksLikeShortHeading = (text: string) => text.length <= 36 && !/[。！？?；;：:]$/u.test(text) && !looksLikeQuestion(text) && !/^\d{1,3}[.)、．]/u.test(text) && !/^[A-H][.)、．]\s/u.test(text);
+const isQuestionNumberLabel = (text: string) => /^(?:问题|题目|question|prompt)\s*#?\s*\d{1,4}$/iu.test(text);
+const looksLikeShortHeading = (text: string) => text.length <= 36 && !isQuestionNumberLabel(text) && !/[。！？?；;：:]$/u.test(text) && !looksLikeQuestion(text) && !/^\d{1,3}[.)、．]/u.test(text) && !/^[A-H][.)、．]\s/u.test(text);
 const isChoiceContent = (value: string) => [...value.matchAll(/(?:^|[\s\u3000])([A-H])[.)、．)）:：](?=\s)/gu)].length >= 2 || /^\s*[A-H][.)、．)）:：]\s+\S/u.test(value);
 const optionHeaderLabel = (value: string): string | null => {
   const normalized = value.toLowerCase().replace(/[\s_*`]/gu, '');
@@ -68,6 +70,7 @@ function fromHtml(html: string): ParsedDocument {
   let title = '导入的面试题'; let category = '未分类'; let titleFound = false;
   let answerSection = false;
   let activeAnswerCategory: string | null = null;
+  const answerSectionState: { proseTarget: ImportDraftQuestion | null } = { proseTarget: null };
   let pending: ImportDraftQuestion | null = null;
   const questions: ImportDraftQuestion[] = []; const unrecognized: string[] = [];
   const answerKeys = new Map<string, Set<string>>();
@@ -81,29 +84,48 @@ function fromHtml(html: string): ParsedDocument {
     }
   };
   const pushPending = () => { if (pending) { questions.push(pending); pending = null; } };
+  const beginAnswerSection = (payload: string | null, scope: string | null) => {
+    answerSection = true;
+    activeAnswerCategory = scope;
+    const entries = parseAnswerKeyEntries(payload ?? '');
+    if (entries.length) {
+      recordAnswers(entries, scope);
+      answerSectionState.proseTarget = null;
+      return;
+    }
+    const lastQuestion = questions.at(-1) ?? null;
+    answerSectionState.proseTarget = lastQuestion && (!scope || lastQuestion.category === scope) ? lastQuestion : null;
+  };
   for (const element of blocks) {
     const text = clean(element.textContent ?? ''); if (!text) continue;
     if (/^H[1-4]$/.test(element.tagName)) {
       pushPending();
+      if (isQuestionNumberLabel(text)) continue;
       if (element.tagName === 'H1' && !titleFound) { title = text.slice(0, 120); titleFound = true; continue; }
       const answerPayload = answerSectionPayload(text);
       const answerCategory = answerSectionCategory(text);
       if (answerPayload !== null || answerCategory) {
-        answerSection = true;
-        activeAnswerCategory = answerCategory;
-        recordAnswers(parseAnswerKeyEntries(answerPayload ?? text.match(/[：:]\s*(.*)$/u)?.[1] ?? ''));
+        const inlinePayload = answerPayload ?? text.match(/[：:]\s*(.*)$/u)?.[1] ?? null;
+        beginAnswerSection(inlinePayload, answerCategory);
         continue;
       }
       answerSection = false;
       activeAnswerCategory = null;
+      answerSectionState.proseTarget = null;
       if (isNonQuestionSection(text)) continue;
       category = markdownCategory(text) ?? categoryName(text);
       continue;
     }
     if (answerSection) {
       const entries = parseAnswerKeyEntries(text);
-      if (entries.length) recordAnswers(entries);
-      else if (element.tagName !== 'TR') unrecognized.push(text);
+      if (entries.length) {
+        recordAnswers(entries);
+        answerSectionState.proseTarget = null;
+      } else if (answerSectionState.proseTarget && element.tagName !== 'TR') {
+        const target = answerSectionState.proseTarget;
+        target.answer = `${target.answer}${target.answer ? '\n' : ''}${text}`.trim();
+        target.sourceExcerpt = `${target.sourceExcerpt}\n${text}`.trim();
+      } else if (element.tagName !== 'TR') unrecognized.push(text);
       continue;
     }
     if (element.tagName === 'TR') {
@@ -121,7 +143,7 @@ function fromHtml(html: string): ParsedDocument {
           const questionIndex = numberIndex >= 0 ? -1 : headers.findIndex((value) => /题目|题干|问题|prompt|question/u.test(value));
           const answerIndex = headers.findIndex((value) => /答案|正确选项|标准选项|参考选项|answer/u.test(value));
           const categoryIndex = headers.findIndex((value) => /分类|类别|category/u.test(value));
-          const choiceColumns = headers.map((value, index) => ({ label: optionHeaderLabel(value), index })).filter((entry): entry is { label: string; index: number } => Boolean(entry.label));
+          const choiceColumns = headers.map((value, index) => ({ label: optionHeaderLabel(value), index })).filter((entry): entry is { label: string; index: number } => Boolean(entry.label)).sort((left, right) => left.label.localeCompare(right.label));
           if (headerRow === element) continue;
           if (questionIndex < 0 && numberIndex >= 0 && answerIndex >= 0) {
             const questionNumber = Number(clean(cells[numberIndex].textContent ?? '').match(/\d{1,3}/u)?.[0]);
@@ -157,8 +179,18 @@ function fromHtml(html: string): ParsedDocument {
     }
     if (element.tagName !== 'P' && element.tagName !== 'LI') continue;
     if (!titleFound) { title = text.slice(0, 100); titleFound = true; }
+    if (isQuestionNumberLabel(text)) continue;
+    const answerPayload = answerSectionPayload(text);
+    const answerCategory = answerSectionCategory(text);
+    if (answerPayload !== null || answerCategory) {
+      pushPending();
+      beginAnswerSection(answerPayload ?? text.match(/[：:]\s*(.*)$/u)?.[1] ?? null, answerCategory);
+      continue;
+    }
     if (element.tagName === 'P' && looksLikeShortHeading(text)) {
       pushPending();
+      answerSection = false;
+      answerSectionState.proseTarget = null;
       category = categoryName(text);
       continue;
     }
@@ -196,12 +228,6 @@ function fromHtml(html: string): ParsedDocument {
         pending.answer = entries.length === 1 ? entries[0].answer : clean(inlineAnswer[1]);
         pending.sourceExcerpt = `${pending.sourceExcerpt}\n参考答案：${pending.answer}`;
       }
-    }
-    else if (answerSectionPayload(text) !== null || answerSectionCategory(text)) {
-      pushPending();
-      answerSection = true;
-      activeAnswerCategory = answerSectionCategory(text);
-      recordAnswers(parseAnswerKeyEntries(answerSectionPayload(text) ?? text.match(/[：:]\s*(.*)$/u)?.[1] ?? ''));
     }
     else if (pending && isChoiceContent(text)) appendQuestionText(pending, text);
     else if ((element.tagName === 'LI' || element.tagName === 'P') && looksLikeQuestion(text)) { pushPending(); pending = draft(text, '', category); }
@@ -625,7 +651,7 @@ function fromDelimited(text: string, delimiter: string, title: string): ParsedDo
   const questionColumn = headers.findIndex((value) => /题目|题干|题目内容|问题|面试题|question|prompt/u.test(value));
   const answerColumn = headers.findIndex((value) => /答案|正确选项|标准选项|参考选项|参考答案|回答|answer/u.test(value));
   const categoryColumn = headers.findIndex((value) => /分类|类别|category/u.test(value));
-  const choiceColumns = headers.map((value, index) => ({ label: optionHeaderLabel(value), index })).filter((entry): entry is { label: string; index: number } => Boolean(entry.label));
+  const choiceColumns = headers.map((value, index) => ({ label: optionHeaderLabel(value), index })).filter((entry): entry is { label: string; index: number } => Boolean(entry.label)).sort((left, right) => left.label.localeCompare(right.label));
   const hasHeader = questionColumn >= 0 || answerColumn >= 0;
   const startAt = hasHeader ? 1 : 0;
   const qIndex = hasHeader ? Math.max(questionColumn, 0) : 0;

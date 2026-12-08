@@ -41,6 +41,12 @@ function normalizeQuestion(value: string): string {
     .replace(/[，。！？；：,.!?;:()[\]{}（）【】\s]/gu, '');
 }
 
+export function importQuestionTextKey(value: string): string {
+  const withoutOptions = value.normalize('NFKC').replace(/\r\n?/gu, '\n').split('\n')
+    .filter(line => !/^\s*[A-H][.)、．)）:：]\s*/iu.test(line)).join(' ');
+  return normalizeImportText(withoutOptions).replace(/^(?:(?:第\s*)?\d{1,4}\s*[.)、．）:：]|[（(【]\s*\d{1,4}\s*[)）】])\s*/u, '');
+}
+
 export function isQuestionCoveredByContext(candidate: { question: string }, existing: { question: string; sourceExcerpt: string }): boolean {
   const stem = normalizeQuestion(candidate.question
     .replace(/(?:^|\n)\s*[A-H][.)、．)）:：]\s*[^\n]*/giu, ' '));
@@ -49,6 +55,29 @@ export function isQuestionCoveredByContext(candidate: { question: string }, exis
     .map((value) => normalizeQuestion(value.replace(/(?:^|\n)\s*[A-H][.)、．)）:：]\s*[^\n]*/giu, ' ')))
     .filter(Boolean);
   return contexts.some((context) => context.includes(stem));
+}
+
+export function matchExistingImportQuestion<T extends Pick<ImportQuestionCandidate, 'question' | 'category' | 'sourceExcerpt'>>(
+  candidate: Pick<ImportQuestionCandidate, 'question' | 'category'>,
+  existing: readonly T[],
+): { match: T | null; ambiguous: boolean; categoryMismatch: boolean } {
+  const candidateKey = importQuestionTextKey(candidate.question);
+  const exactMatches = existing.filter(item => importQuestionTextKey(item.question) === candidateKey);
+  const sameCategory = (item: T) => categoryKey(item.category) === categoryKey(candidate.category);
+  const sameCategoryExact = exactMatches.filter(sameCategory);
+
+  if (sameCategoryExact.length === 1) return { match: sameCategoryExact[0], ambiguous: false, categoryMismatch: false };
+  if (sameCategoryExact.length > 1 || exactMatches.length > 1) return { match: null, ambiguous: true, categoryMismatch: false };
+  if (exactMatches.length === 1) return { match: exactMatches[0], ambiguous: false, categoryMismatch: true };
+
+  const sameCategoryContextual = existing.filter(item => sameCategory(item) && isQuestionCoveredByContext(candidate, item));
+  if (sameCategoryContextual.length === 1) return { match: sameCategoryContextual[0], ambiguous: false, categoryMismatch: false };
+  if (sameCategoryContextual.length > 1) return { match: null, ambiguous: true, categoryMismatch: false };
+
+  const contextualMatches = existing.filter(item => isQuestionCoveredByContext(candidate, item));
+  if (contextualMatches.length === 1) return { match: contextualMatches[0], ambiguous: false, categoryMismatch: !sameCategory(contextualMatches[0]) };
+  if (contextualMatches.length > 1) return { match: null, ambiguous: true, categoryMismatch: false };
+  return { match: null, ambiguous: false, categoryMismatch: false };
 }
 
 export function filterImportBatchScopeWarnings(warnings: readonly string[]): string[] {

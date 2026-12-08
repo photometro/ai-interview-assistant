@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AI_SUGGESTED_ANSWER_REVIEW_TAG, applyAISuggestedAnswer, filterAiImportEvidence, filterImportBatchScopeWarnings, filterImportReviewFindings, filterImportedQuestions, inferImportCategoryFromSource, isQuestionCoveredByContext } from '../src/lib/importQuality.ts';
+import { AI_SUGGESTED_ANSWER_REVIEW_TAG, applyAISuggestedAnswer, filterAiImportEvidence, filterImportBatchScopeWarnings, filterImportReviewFindings, filterImportedQuestions, inferImportCategoryFromSource, isQuestionCoveredByContext, matchExistingImportQuestion } from '../src/lib/importQuality.ts';
 
 const question = (input: Partial<Parameters<typeof filterImportedQuestions>[0][number]> & { question: string }) => ({
   question: input.question,
@@ -33,6 +33,27 @@ test('同分类重复题目合并，补齐缺失答案并保留来源标签', ()
   assert.match(result.questions[0].answer, /ETag/u);
   assert.deepEqual(result.questions[0].tags, ['浏览器', '性能']);
   assert.equal(result.report.duplicates, 1);
+});
+
+test('AI 分类与本机分类不同但题干相同，应匹配本机题目而不重复新增', () => {
+  const local = question({ question: 'React 列表重排时，key 为什么应保持稳定？', category: '前端框架', answer: '本机答案' });
+  const ai = question({ question: local.question, category: 'knowledge', answer: 'AI 重复答案' });
+
+  const result = matchExistingImportQuestion(ai, [local]);
+  assert.equal(result.match, local);
+  assert.equal(result.ambiguous, false);
+  assert.equal(result.categoryMismatch, true);
+});
+
+test('相同题干在多个分类中且 AI 分类无法消歧时应跳过新增', () => {
+  const local = [
+    question({ question: '如何处理系统中的异常情况？', category: '前端' }),
+    question({ question: '如何处理系统中的异常情况？', category: '后端' }),
+  ];
+
+  const result = matchExistingImportQuestion(question({ question: local[0].question, category: 'knowledge' }), local);
+  assert.equal(result.match, null);
+  assert.equal(result.ambiguous, true);
 });
 
 test('重复题答案相互冲突时不猜测，留空并标记核对', () => {

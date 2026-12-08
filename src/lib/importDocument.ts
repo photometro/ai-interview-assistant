@@ -1,10 +1,23 @@
 import type { QuestionType } from './api';
+import { filterImportedQuestions, type ImportQualityReport } from './importQuality';
 
 export type ImportDraftQuestion = { question: string; answer: string; category: string; type: QuestionType; sourceExcerpt: string; tags: string[] };
-export type ParsedDocument = { title: string; questions: ImportDraftQuestion[]; warnings: string[]; unrecognized: string[] };
+export type ParsedDocument = { title: string; questions: ImportDraftQuestion[]; warnings: string[]; unrecognized: string[]; rawText?: string; quality?: ImportQualityReport };
 const clean = (value: string) => value.replace(/\s+/g, ' ').trim();
-const typeOf = (question: string): QuestionType => /经历|最难|职业发展|近几年|提升运维/.test(question) ? 'experience' : /用户|情绪|沟通|情景|投诉|急躁|入职/.test(question) ? 'scenario' : 'knowledge';
+export const inferImportQuestionType = (question: string): QuestionType => {
+  const text = question.normalize('NFKC');
+  const optionStart = text.search(/(?:^|\s)[A-H][.)、．)）:：](?=\s)/u);
+  const stem = optionStart >= 0 ? text.slice(0, optionStart).trim() : text;
+  if (/(?:请|结合|谈谈|描述|分享|复盘|回忆).{0,20}(?:你|自己).{0,18}(?:经历|案例|经验)/u.test(stem)) return 'experience';
+  if (/(?:情景|场景|投诉|沟通|急躁|入职)/u.test(stem)
+    || /^(?:如果|假设|假如|当.{0,24}(?:时|发生)|遇到.{0,16}(?:问题|故障|异常|冲突|投诉))/u.test(stem)
+    || /(?:你会|应当如何|如何处理).{0,14}(?:故障|异常|冲突|投诉|反馈|问题|情况)/u.test(stem)
+    || /(?:用户|客户|患者|同事|团队).{0,16}(?:反馈|抱怨|拒绝|冲突|异常|故障|不满|投诉)/u.test(stem)) return 'scenario';
+  return 'knowledge';
+};
 const categoryName = (text: string) => text.replace(/^[一二三四五六七八九十]+[\s、.]+/, '').replace(/\s*\d+题\s*$/, '').replace(/\s*\d+至\d+题\s*$/, '').trim() || '未分类';
+const looksLikeQuestion = (text: string) => /[？?]\s*$/u.test(text) || /^(?:请|如何|怎么|为什么|哪些|什么|是否|能否|描述|说明|比较|谈谈|解释|简述|试述|分析|遇到|如果|当.*时)/u.test(text);
+const looksLikeShortHeading = (text: string) => text.length <= 36 && !/[。！？?；;：:]$/u.test(text) && !looksLikeQuestion(text) && !/^\d{1,3}[.)、．]/u.test(text) && !/^[A-H][.)、．]\s/u.test(text);
 const isChoiceContent = (value: string) => [...value.matchAll(/(?:^|[\s\u3000])([A-H])[.)、．)）:：](?=\s)/gu)].length >= 2 || /^\s*[A-H][.)、．)）:：]\s+\S/u.test(value);
 const optionHeaderLabel = (value: string): string | null => {
   const normalized = value.toLowerCase().replace(/[\s_*`]/gu, '');
@@ -22,12 +35,36 @@ function appendQuestionText(question: ImportDraftQuestion, text: string) {
 function draft(questionRaw: string, answer: string, category: string): ImportDraftQuestion | null {
   const q = clean(questionRaw).replace(/^\s*(?:(?:第\s*)?\d{1,3}\s*[.)、．）:：]|[（(【]\s*\d{1,3}\s*[)）】])\s*/u, '');
   if (!q || q.length < 4) return null;
-  return { question: q, answer: clean(answer), category, type: typeOf(q), sourceExcerpt: clean(`${questionRaw} ${answer}`), tags: [] };
+  return { question: q, answer: clean(answer), category, type: inferImportQuestionType(q), sourceExcerpt: clean(`${questionRaw} ${answer}`), tags: [] };
+}
+
+function finalizeParsedDocument(parsed: ParsedDocument, rawText: string): ParsedDocument {
+  const filtered = filterImportedQuestions(parsed.questions);
+  return {
+    ...parsed,
+    questions: filtered.questions,
+    warnings: [...new Set([...parsed.warnings, ...filtered.report.warnings])],
+    rawText,
+    quality: filtered.report,
+  };
+}
+
+function htmlContentBlocks(root: ParentNode): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,p,li,tr')]
+    .filter((element) => !(['P', 'LI'].includes(element.tagName) && element.closest('tr')));
+}
+
+function plainTextFromHtml(html: string): string {
+  const body = new DOMParser().parseFromString(html, 'text/html').body;
+  return htmlContentBlocks(body).map((element) => {
+    if (element.tagName === 'TR') return [...element.querySelectorAll('th,td')].map((cell) => clean(cell.textContent ?? '')).join(' | ');
+    return clean(element.textContent ?? '');
+  }).filter(Boolean).join('\n');
 }
 
 function fromHtml(html: string): ParsedDocument {
   const parsed = new DOMParser().parseFromString(html, 'text/html');
-  const blocks = [...parsed.body.querySelectorAll('h1,h2,h3,h4,p,li,tr')];
+  const blocks = htmlContentBlocks(parsed.body);
   let title = '导入的面试题'; let category = '未分类'; let titleFound = false;
   let answerSection = false;
   let activeAnswerCategory: string | null = null;
@@ -120,6 +157,11 @@ function fromHtml(html: string): ParsedDocument {
     }
     if (element.tagName !== 'P' && element.tagName !== 'LI') continue;
     if (!titleFound) { title = text.slice(0, 100); titleFound = true; }
+    if (element.tagName === 'P' && looksLikeShortHeading(text)) {
+      pushPending();
+      category = categoryName(text);
+      continue;
+    }
     const strong = element.querySelector('strong,b');
     const strongText = clean(strong?.textContent ?? '');
     if (strong && /^(?:(?:第\s*)?\d{1,3}\s*[.)、．）:：]|[（(【]\s*\d{1,3}\s*[)）】])/u.test(strongText)) {
@@ -132,11 +174,11 @@ function fromHtml(html: string): ParsedDocument {
       continue;
     }
     const numbered = text.match(/^\s*(?:(?:第\s*)?\d{1,3}\s*[.)、．）:：]|[（(【]\s*\d{1,3}\s*[)）】])\s*\S.+$/u);
-    const questionMark = Math.max(text.indexOf('？'), text.indexOf('?'));
     if (numbered) {
       pushPending();
-      const head = questionMark >= 0 ? text.slice(0, questionMark + 1) : text;
-      const answer = questionMark >= 0 ? text.slice(questionMark + 1) : '';
+      const inlineAnswer = text.match(/^(.*?)(?:[。；;]?\s+(?:(?:参考|标准|正确)?答案)\s*[：:]\s*)(.+)$/u);
+      const head = inlineAnswer?.[1] ?? text;
+      const answer = inlineAnswer?.[2] ?? '';
       const item = draft(head, isChoiceContent(answer) ? '' : answer, category);
       if (item && isChoiceContent(answer)) { item.question = `${item.question}\n${answer.trim()}`; item.sourceExcerpt = item.question; }
       if (item) pending = item; else unrecognized.push(text); continue;
@@ -162,18 +204,22 @@ function fromHtml(html: string): ParsedDocument {
       recordAnswers(parseAnswerKeyEntries(answerSectionPayload(text) ?? text.match(/[：:]\s*(.*)$/u)?.[1] ?? ''));
     }
     else if (pending && isChoiceContent(text)) appendQuestionText(pending, text);
-    else if (element.tagName === 'LI' && /[？?]/u.test(text)) { pushPending(); pending = draft(text, '', category); }
+    else if ((element.tagName === 'LI' || element.tagName === 'P') && looksLikeQuestion(text)) { pushPending(); pending = draft(text, '', category); }
     else if (pending && !pending.answer) { pending.answer = text; pending.sourceExcerpt = `${pending.sourceExcerpt}\n${text}`; }
-    else if (!/^桌面运维实习面试题与参考答案$/.test(text) && !/^(根据题目图片|通用排查框架：|先掌握网络基础|参考资料：)/.test(text)) unrecognized.push(text);
+    else if (pending && pending.answer) { pending.answer = `${pending.answer}\n${text}`; pending.sourceExcerpt = `${pending.sourceExcerpt}\n${text}`; }
+    else if (looksLikeQuestion(text) || /^\d{1,3}[.)、．]/u.test(text)) unrecognized.push(text);
   }
   pushPending();
   const warnings: string[] = [];
   const questionNumbers = new Map<string, number>();
+  const globalQuestionNumbers = new Map<number, number>();
   for (const question of questions) {
     const number = question.sourceExcerpt.match(/^\s*(?:第\s*)?(\d{1,3})\s*[.)、．]/u)?.[1];
     if (!number) continue;
     const key = keyId(question.category, Number(number));
     questionNumbers.set(key, (questionNumbers.get(key) ?? 0) + 1);
+    const numeric = Number(number);
+    globalQuestionNumbers.set(numeric, (globalQuestionNumbers.get(numeric) ?? 0) + 1);
   }
   const ambiguousAnswers: string[] = [];
   for (const question of questions) {
@@ -184,7 +230,7 @@ function fromHtml(html: string): ParsedDocument {
     const scoped = answerKeys.get(scopedKey);
     const answers = scoped ?? answerKeys.get(globalKey);
     if (!answers?.size) continue;
-    const numberCount = scoped ? questionNumbers.get(scopedKey) : questionNumbers.get(globalKey);
+    const numberCount = scoped ? questionNumbers.get(scopedKey) : globalQuestionNumbers.get(Number(number));
     if (question.answer || answers.size !== 1 || numberCount !== 1) {
       if (answers.size !== 1 || numberCount !== 1) ambiguousAnswers.push(`${question.category}·第${number}题`);
       continue;
@@ -310,7 +356,7 @@ function fromMarkdownChoices(text: string, fileName: string): ParsedDocument {
       question,
       answer: current.answer,
       category: current.category,
-      type: typeOf(body),
+      type: inferImportQuestionType(body),
       sourceExcerpt: current.answer ? `${question}\n参考答案：${current.answer}` : question,
       tags: [],
     });
@@ -484,9 +530,11 @@ function fromMarkdownChoices(text: string, fileName: string): ParsedDocument {
   pushCurrent();
 
   const questionNumbers = new Map<string, number>();
+  const globalQuestionNumbers = new Map<number, number>();
   for (const question of parsed) {
     const key = answerKeyId(question.category, question.number);
     questionNumbers.set(key, (questionNumbers.get(key) ?? 0) + 1);
+    globalQuestionNumbers.set(question.number, (globalQuestionNumbers.get(question.number) ?? 0) + 1);
   }
   const ambiguousAnswerNumbers: number[] = [];
   for (const question of parsed) {
@@ -494,7 +542,7 @@ function fromMarkdownChoices(text: string, fileName: string): ParsedDocument {
     const globalKey = answerKeyId(null, question.number);
     const scopedAnswers = answerKeys.get(scopedKey);
     const answers = scopedAnswers ?? answerKeys.get(globalKey);
-    const numberCount = scopedAnswers ? questionNumbers.get(scopedKey) : questionNumbers.get(globalKey);
+    const numberCount = scopedAnswers ? questionNumbers.get(scopedKey) : globalQuestionNumbers.get(question.number);
     if (!answers?.size) continue;
     if (question.answer) {
       const explicitAnswer = question.answer.match(/(?:^|[：:\s])([A-H])(?=$|[\s,，、;；.)、．])/iu)?.[1]?.toUpperCase();
@@ -528,6 +576,7 @@ function fromDelimited(text: string, delimiter: string, title: string): ParsedDo
   let cell = '';
   let quoted = false;
   const source = text.replace(/\r\n?/g, '\n');
+  let rowStart = 0;
   for (let index = 0; index < source.length; index++) {
     const char = source[index];
     if (char === '"' && quoted && source[index + 1] === '"') {
@@ -543,12 +592,34 @@ function fromDelimited(text: string, delimiter: string, title: string): ParsedDo
       if (row.some((value) => value)) rows.push(row);
       row = [];
       cell = '';
+      rowStart = index + 1;
     } else {
       cell += char;
     }
   }
-  row.push(cell.trim());
-  if (row.some((value) => value)) rows.push(row);
+  let malformedQuote = false;
+  if (quoted) {
+    malformedQuote = true;
+    const parsePhysicalRow = (line: string) => {
+      const values: string[] = [];
+      let value = '';
+      let insideQuote = false;
+      for (let index = 0; index < line.length; index++) {
+        const char = line[index];
+        if (char === '"' && insideQuote && line[index + 1] === '"') { value += '"'; index++; }
+        else if (char === '"') insideQuote = !insideQuote;
+        else if (char === delimiter && !insideQuote) { values.push(value.trim()); value = ''; }
+        else value += char;
+      }
+      values.push(value.trim());
+      return values;
+    };
+    const recovered = source.slice(rowStart).split('\n').filter((line) => line.trim()).map(parsePhysicalRow);
+    rows.push(...recovered);
+  } else {
+    row.push(cell.trim());
+    if (row.some((value) => value)) rows.push(row);
+  }
 
   const headers = (rows[0] ?? []).map((value) => value.toLowerCase().replace(/[\s_*`]/gu, ''));
   const questionColumn = headers.findIndex((value) => /题目|题干|题目内容|问题|面试题|question|prompt/u.test(value));
@@ -574,6 +645,7 @@ function fromDelimited(text: string, delimiter: string, title: string): ParsedDo
     return item;
   }).filter(Boolean) as ImportDraftQuestion[];
   const warnings: string[] = [];
+  if (malformedQuote) warnings.push('表格末尾有未闭合的引号；已按行恢复题目，请检查恢复的最后几行。');
   if (!questions.length) warnings.push('没有识别到表格题目。请确认第一列为题目，或在预览中手动添加。');
   const unrecognized = rows.slice(startAt).filter((values) => !(values[qIndex] ?? '').trim()).map((values) => values.join(delimiter));
   if (unrecognized.length) warnings.push('有 ' + unrecognized.length + ' 行没有题目内容，请检查原表格。');
@@ -587,13 +659,34 @@ function fromDelimited(text: string, delimiter: string, title: string): ParsedDo
 
 export async function parseDocument(file: File): Promise<ParsedDocument> {
   const ext = file.name.split('.').pop()?.toLowerCase();
-  if (ext === 'html' || ext === 'htm') return fromHtml(await file.text());
-  if (ext === 'csv' || ext === 'tsv') return fromDelimited(await file.text(), ext === 'csv' ? ',' : "\t", file.name);
+  if (ext === 'html' || ext === 'htm') {
+    const source = await file.text();
+    const parsed = fromHtml(source);
+    if (parsed.title === '导入的面试题') parsed.title = file.name.replace(/\.[^.]+$/, '').trim() || parsed.title;
+    const rawText = plainTextFromHtml(source) || source;
+    return finalizeParsedDocument(parsed, rawText);
+  }
+  if (ext === 'csv' || ext === 'tsv') {
+    const source = await file.text();
+    return finalizeParsedDocument(fromDelimited(source, ext === 'csv' ? ',' : "\t", file.name), source);
+  }
   if (ext === 'txt' || ext === 'md') {
     const text = await file.text();
-    if (hasMultipleChoiceLayout(text)) return fromMarkdownChoices(text, file.name);
-    const blocks = text.split(/\n(?=\s*(?:#{1,3}\s+|\d{1,3}[.)、]))|\n\s*\n/g).map(clean).filter(Boolean);
-    const html = blocks.map(block => /^#{1,3}\s+/.test(block) ? `<h1>${block.replace(/^#{1,3}\s+/, '')}</h1>` : `<p>${block.replace(/&/g,'&amp;').replace(/</g,'&lt;')}</p>`).join('');
+    if (hasMultipleChoiceLayout(text)) return finalizeParsedDocument(fromMarkdownChoices(text, file.name), text);
+    let titleAssigned = false;
+    const html = text.replace(/\r\n?/gu, '\n').split('\n').map((rawLine) => {
+      const line = clean(rawLine);
+      if (!line) return '';
+      const markdownHeading = line.match(/^(#{1,3})\s+(.+)$/u);
+      if (markdownHeading) {
+        if (markdownHeading[1].length === 1) titleAssigned = true;
+        return `<h${Math.min(markdownHeading[1].length + 1, 4)}>${markdownHeading[2].replace(/&/g,'&amp;').replace(/</g,'&lt;')}</h${Math.min(markdownHeading[1].length + 1, 4)}>`;
+      }
+      const safe = line.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+      if (!titleAssigned && looksLikeShortHeading(line)) { titleAssigned = true; return `<h1>${safe}</h1>`; }
+      if (looksLikeShortHeading(line)) return `<h2>${safe}</h2>`;
+      return `<p>${safe}</p>`;
+    }).filter(Boolean).join('\n');
     const parsed = fromHtml(html);
     if (/^\s*\d{1,3}[.)、]/.test(parsed.title)) {
       parsed.title = file.name.replace(/\.[^.]+$/, '').trim() || parsed.title;
@@ -602,13 +695,15 @@ export async function parseDocument(file: File): Promise<ParsedDocument> {
       const questions = text.split(/\r?\n/).map(clean).filter(line => line.length > 4 && /[？?]$/.test(line)).map(q => draft(q, '', '未分类')).filter(Boolean) as ImportDraftQuestion[];
       parsed.questions = questions;
     }
-    return parsed;
+    return finalizeParsedDocument(parsed, text);
   }
   if (ext !== 'docx') throw new Error('此格式暂不支持本机解析。请改用 .docx、.txt、.md、.csv 或 .tsv；扫描件及其他 Office 格式可用 OCR。');
   const buffer = await file.arrayBuffer();
   const mammoth = await import('mammoth');
   const result = await mammoth.convertToHtml({ arrayBuffer: buffer });
   const parsed = fromHtml(result.value);
+  if (parsed.title === '导入的面试题') parsed.title = file.name.replace(/\.[^.]+$/, '').trim() || parsed.title;
   if (result.messages.length) parsed.warnings.push('文档中有部分样式未能转换，建议检查识别结果。');
-  return parsed;
+  const rawText = plainTextFromHtml(result.value);
+  return finalizeParsedDocument(parsed, rawText);
 }

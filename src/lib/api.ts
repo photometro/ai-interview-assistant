@@ -62,6 +62,10 @@ export type InterviewPhase = 'introduction' | 'interview' | 'candidate_questions
 export type InterviewSession = { id: string; role: string; bookId: string; status: 'active' | 'completed'; phase: InterviewPhase; questionCount: number; maxFollowups: number; questionIds: string[]; currentIndex: number; followups: number; fileId?: string | null; fileName?: string | null; messages: InterviewMessage[]; report: InterviewReport | null };
 export type AppPreferences = { homeTheme: HomeTheme; hasStoredHomeTheme: boolean };
 export type LearningPlan = { practiceGroupSize: 3 | 5 | 8 | 10; initialPreparationGroups: 0 | 1 | 2 | 3 };
+export type AIImportQuestion = { question: string; answer: string; category: string; type: QuestionType; sourceExcerpt: string; tags: string[] };
+export type AIImportResult = { questions: AIImportQuestion[]; warnings: string[]; analyzedParts: number; extractedCount: number; acceptedCount: number };
+export type AIImportAnswerSuggestion = { questionIndex: number; answer: string; basis: 'source' | 'general' | 'experience-outline'; evidenceExcerpt: string; caution: string };
+export type AIImportReviewFinding = { questionIndex: number; relatedQuestionIndices: number[]; issue: 'ambiguous' | 'incomplete' | 'answer-conflict' | 'possible-duplicate' | 'category-mismatch'; summary: string; suggestion: string; evidenceExcerpt: string };
 export type AIUsage = { period: 'month' | 'all'; requests: number; inputTokens: number; outputTokens: number; cacheHitTokens: number; cacheMissTokens: number; ocrPages: number; asrSeconds: number; ttsCharacters: number; estimatedCostUsd: number; unpricedRequests: number; updatedAt: string };
 export type AIAccountBalance = { isAvailable: boolean; balanceCny: string | null; updatedAt: string };
 
@@ -95,6 +99,9 @@ export const api = {
   saveLearningPlan: (plan: LearningPlan) => request<LearningPlan>('/api/settings/learning-plan', { method: 'PUT', body: JSON.stringify(plan) }),
   getAIUsage: (period: 'month' | 'all') => request<AIUsage>(`/api/ai/usage?period=${period}`),
   getAIAccountBalance: () => request<AIAccountBalance>('/api/ai/balance'),
+  organizeImport: (fileName: string, text: string) => request<AIImportResult>('/api/ai/import/organize', { method: 'POST', body: JSON.stringify({ fileName, text }) }),
+  suggestImportAnswers: (data: { fileName: string; direction: string; sourceText: string; questions: Array<{ questionIndex: number; question: string; category: string; type: QuestionType; sourceExcerpt: string }> }) => request<{ suggestions: AIImportAnswerSuggestion[]; omittedCount: number; warnings: string[] }>('/api/ai/import/answer-suggestions', { method: 'POST', body: JSON.stringify(data) }),
+  reviewImportQuestions: (data: { fileName: string; direction: string; sourceText: string; questions: Array<{ questionIndex: number; question: string; answer: string; answerOrigin: 'provided' | 'missing' | 'ai-pending'; category: string; type: QuestionType; sourceExcerpt: string }>; allQuestionTitles: Array<{ questionIndex: number; question: string; category: string }> }) => request<{ findings: AIImportReviewFinding[]; reviewedCount: number; warnings: string[] }>('/api/ai/import/review', { method: 'POST', body: JSON.stringify(data) }),
   getPreferences: () => request<AppPreferences>('/api/preferences'),
   saveHomeTheme: (homeTheme: HomeTheme) => request<{ homeTheme: HomeTheme }>('/api/preferences/home-theme', { method: 'PUT', body: JSON.stringify({ homeTheme }) }),
   saveApiKey: (apiKey: string) => request<{ deepseekConfigured: boolean }>('/api/settings/api-key', { method: 'PUT', body: JSON.stringify({ apiKey }) }),

@@ -6,19 +6,20 @@ export type A2UIBlock =
   | { type: 'example'; title: string; scenario: string; reasoning: string; takeaway?: string }
   | { type: 'decision-tree'; title: string; decision: string; branches: Array<{ condition: string; action: string; reason?: string }>; takeaway: string }
   | { type: 'contrast'; title: string; leftLabel: string; leftBody: string; rightLabel: string; rightBody: string }
+  | { type: 'comparison-matrix'; title: string; criteria: string[]; options: Array<{ label: string; values: string[] }> }
   | { type: 'checklist'; title: string; items: string[] }
   | { type: 'question'; title: string; body: string; intent?: string }
   | { type: 'prompt-choices'; title: string; body: string; choices: Array<{ label: string; prompt: string }> }
   | { type: 'relationship-map'; title: string; focus: string; nodes: Array<{ title: string; body: string }>; links: Array<{ from: number; to: number; label: string; reason?: string }>; takeaway: string }
   | { type: 'coach'; title: string; prompt: string; hint: string; takeaway?: string };
 
-export type A2UILearningBlock = Extract<A2UIBlock, { type: 'callout' | 'steps' | 'example' | 'decision-tree' | 'contrast' | 'checklist' | 'relationship-map' }>;
+export type A2UILearningBlock = Extract<A2UIBlock, { type: 'callout' | 'steps' | 'example' | 'decision-tree' | 'contrast' | 'comparison-matrix' | 'checklist' | 'relationship-map' }>;
 export type A2UISelectionTask = 'core-principle' | 'concept-list' | 'causal-relation' | 'ordered-process' | 'parallel-evidence' | 'scenario-application' | 'comparison-boundary' | 'concept-network' | 'conditional-branch';
 export type A2UILearningPresentation = { mode: 'composition'; rationale: string; blocks: A2UILearningBlock[]; inferenceNote?: string; selectionTask?: A2UISelectionTask };
 
 export const A2UI_LEARNING_CATALOG_INSTRUCTIONS = `
 你是独立的 A2UI 学习组件编排器。核心讲解内容已经生成；你的工作是先判断本题的主要认知任务，再为它选择合适的受控组件。不要把所有题都退回 callout。
-这是一份应用层编排 JSON，不是 A2UI wire message。客户端会把校验后的安全组件转换为 A2UI 1.0 消息，由官方 MessageProcessor 和项目 Catalog 渲染。只允许 catalog ${A2UI_LEARNING_CATALOG_ID} 中的七种理解组件，不得输出任意 HTML、CSS、脚本、测验、回忆题或对话。
+这是一份应用层编排 JSON，不是 A2UI wire message。客户端会把校验后的安全组件转换为 A2UI 1.0 消息，由官方 MessageProcessor 和项目 Catalog 渲染。只允许 catalog ${A2UI_LEARNING_CATALOG_ID} 中的八种理解组件，不得输出任意 HTML、CSS、脚本、测验、回忆题或对话。
 返回结构：{"mode":"composition","selectionTask":"...","rationale":"...","blocks":[...],"inferenceNote":"可选"}。selectionTask 必须从下列任务中选一个，并且首个 block 必须与该任务匹配：
 - core-principle -> callout：一个核心原理或单一判断。
 - concept-list -> checklist：三个或更多并列、互相独立的概念或性质；若题目明确比较两个对象则改用 comparison-boundary。
@@ -27,7 +28,7 @@ export const A2UI_LEARNING_CATALOG_INSTRUCTIONS = `
 - parallel-evidence -> checklist：收集两个或更多可以并行核验的日志、配置、账号、设备或现象；不要压进一段 callout。
 - conditional-branch -> decision-tree：根据不同检查结果或条件进入不同处理分支；分支之间不能被误写成所有人都要依次执行的线性步骤。每项条件和动作都必须有资料依据。
 - scenario-application -> example：题目给出具体场景并要解释如何判断或行动；必须沿用题干场景，不可虚构人物、数字、环境或结果。如果实际认知任务是独立取证、有序流程或条件分支，则分别选择 parallel-evidence、ordered-process 或 conditional-branch。
-- comparison-boundary -> contrast：比较、易混概念、取舍或适用边界。
+- comparison-boundary -> contrast 或 comparison-matrix：比较、易混概念、取舍或适用边界；两个对象用 contrast，三个或更多并列方案用 comparison-matrix，不得为了套用双栏而漏掉方案。
 - concept-network -> relationship-map：多个互相依赖的概念及其配合关系；单纯并列定义不要强行连线。
 容易混淆的分类优先级：
 - 题目直接问“什么是 X”或要求一句话解释单个概念，优先 core-principle + callout；即使解释中出现概念间关系，也不要因此自动升级为 concept-network。只有题目明确问多个概念如何配合、彼此如何衔接，才用 concept-network。
@@ -36,7 +37,7 @@ export const A2UI_LEARNING_CATALOG_INSTRUCTIONS = `
 - 题目强调“根据结果选择下一步”“若 A 则 B，否则 C”或多个互斥条件导向不同动作时，用 conditional-branch + decision-tree；如果所有人都按同一顺序经过每一步，则仍用 ordered-process + steps。
 selectionTask 表达本题的讲解结构，不是问题里出现的关键词。先检查题目究竟要解释原理、组织有序行动、并列核验、对照边界、还原场景还是连起概念关系，再选任务和组件。三项以上独立证据不得选 core-principle 来规避 checklist；真实步骤不得只用 callout 复述成段落。
 blocks 默认只放一个主组件。仅当第二个组件承担不同理解任务、且主组件无法承载时才加；不能重复总结。rationale 用一句话说明为什么这种结构有助理解。
-字段：callout {type,title,body,tone?}；steps {type,title,items:[{title,body,reason?,signal?}]}；example {type,title,scenario,reasoning,takeaway?}；decision-tree {type,title,decision,branches:[{condition,action,reason?}],takeaway}；contrast {type,title,leftLabel,leftBody,rightLabel,rightBody}；checklist {type,title,items}；relationship-map {type,title,focus,nodes:[{title,body}],links:[{from,to,label,reason?}],takeaway}。数组索引从 0 开始。decision-tree 应包含 2–4 个互斥或可区分的条件分支；checklist 最多 6 项；并列概念或证据超过 6 项时，按题目相关性合并同类项，不能遗漏关键判断条件或补造事实。
+字段：callout {type,title,body,tone?}；steps {type,title,items:[{title,body,reason?,signal?}]}；example {type,title,scenario,reasoning,takeaway?}；decision-tree {type,title,decision,branches:[{condition,action,reason?}],takeaway}；contrast {type,title,leftLabel,leftBody,rightLabel,rightBody}；comparison-matrix {type,title,criteria:[2–3 个比较维度],options:[{label,values:[与 criteria 一一对应]}]}；checklist {type,title,items}；relationship-map {type,title,focus,nodes:[{title,body}],links:[{from,to,label,reason?}],takeaway}。数组索引从 0 开始。comparison-matrix 只用于 3–8 个方案，且每个方案的 values 数量必须与 criteria 相同；超过 8 个方案不得截断或静默省略，当前组件无法完整承载时应明确说明需要分组复习；decision-tree 应包含 2–4 个互斥或可区分的条件分支；checklist 最多 6 项；并列概念或证据超过 6 项时，按题目相关性合并同类项，不能遗漏关键判断条件或补造事实。
 事实只能来自题干、referenceAnswer 和 sourceExcerpt；讲解补充必须仍有资料依据。必要的一般化推论写在 inferenceNote，客户端会标记“AI 补充推论 · 建议核实”；没有推论则省略。所有块按既定字段输出。`;
 
 type ComponentBase = { id: string };
@@ -47,6 +48,7 @@ export type A2UIComponent =
   | (ComponentBase & { component: 'LearningExample'; title: string; scenario: string; reasoning: string; takeaway?: string })
   | (ComponentBase & { component: 'LearningDecisionTree'; title: string; decision: string; branches: Array<{ condition: string; action: string; reason?: string }>; takeaway: string })
   | (ComponentBase & { component: 'LearningContrast'; title: string; leftLabel: string; leftBody: string; rightLabel: string; rightBody: string })
+  | (ComponentBase & { component: 'LearningComparisonMatrix'; title: string; criteria: string[]; options: Array<{ label: string; values: string[] }> })
   | (ComponentBase & { component: 'LearningChecklist'; title: string; items: string[] })
   | (ComponentBase & { component: 'LearningQuestion'; title: string; body: string; intent?: string })
   | (ComponentBase & { component: 'LearningPromptChoices'; title: string; body: string; choices: Array<{ label: string; prompt: string }> })
@@ -79,6 +81,7 @@ export function createLearningSurfaceDefinition(title: string, blocks: A2UIBlock
       case 'example': return { id, component: 'LearningExample', title: block.title, scenario: block.scenario, reasoning: block.reasoning, takeaway: block.takeaway };
       case 'decision-tree': return { id, component: 'LearningDecisionTree', title: block.title, decision: block.decision, branches: block.branches, takeaway: block.takeaway };
       case 'contrast': return { id, component: 'LearningContrast', title: block.title, leftLabel: block.leftLabel, leftBody: block.leftBody, rightLabel: block.rightLabel, rightBody: block.rightBody };
+      case 'comparison-matrix': return { id, component: 'LearningComparisonMatrix', title: block.title, criteria: block.criteria, options: block.options };
       case 'checklist': return { id, component: 'LearningChecklist', title: block.title, items: block.items };
       case 'question': return { id, component: 'LearningQuestion', title: block.title, body: block.body, intent: block.intent };
       case 'prompt-choices': return { id, component: 'LearningPromptChoices', title: block.title, body: block.body, choices: block.choices };

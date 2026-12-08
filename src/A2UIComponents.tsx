@@ -62,6 +62,10 @@ function Block({ block, onCoachPrompt, onPromptChoice, coachDisabled, coachBusy 
       </section>;
     case 'contrast':
       return <section className="a2ui-block a2ui-block-contrast"><h3>{block.title}</h3><div className="a2ui-contrast-columns"><article><b>{block.leftLabel}</b><p>{block.leftBody}</p></article><article><b>{block.rightLabel}</b><p>{block.rightBody}</p></article></div></section>;
+    case 'comparison-matrix':
+      return <section className="a2ui-block a2ui-block-comparison-matrix"><h3>{block.title}</h3><div className="a2ui-comparison-options">{block.options.map((option, optionIndex) => <article className="a2ui-comparison-option" key={`${optionIndex}-${option.label}`}>
+        <h4>{option.label}</h4><dl>{block.criteria.map((criterion, criterionIndex) => <div key={`${criterionIndex}-${criterion}`}><dt>{criterion}</dt><dd>{option.values[criterionIndex]}</dd></div>)}</dl>
+      </article>)}</div></section>;
     case 'checklist':
       return <section className="a2ui-block a2ui-block-checklist"><h3>{block.title}</h3><ul>{block.items.map((item, index) => <li key={`${index}-${item}`}><Check size={14}/><span>{item}</span></li>)}</ul></section>;
     case 'question':
@@ -107,6 +111,7 @@ function blockFromComponent(component: Exclude<A2UIComponent, { component: 'Lear
     case 'LearningExample': return { type: 'example', title: component.title, scenario: component.scenario, reasoning: component.reasoning, takeaway: component.takeaway };
     case 'LearningDecisionTree': return { type: 'decision-tree', title: component.title, decision: component.decision, branches: component.branches, takeaway: component.takeaway };
     case 'LearningContrast': return { type: 'contrast', title: component.title, leftLabel: component.leftLabel, leftBody: component.leftBody, rightLabel: component.rightLabel, rightBody: component.rightBody };
+    case 'LearningComparisonMatrix': return { type: 'comparison-matrix', title: component.title, criteria: component.criteria, options: component.options };
     case 'LearningChecklist': return { type: 'checklist', title: component.title, items: component.items };
     case 'LearningQuestion': return { type: 'question', title: component.title, body: component.body, intent: component.intent };
     case 'LearningPromptChoices': return { type: 'prompt-choices', title: component.title, body: component.body, choices: component.choices };
@@ -127,6 +132,11 @@ const StepsApi = { name: 'LearningSteps', schema: z.object({ title: dynamicText,
 const ExampleApi = { name: 'LearningExample', schema: z.object({ title: dynamicText, scenario: dynamicText, reasoning: dynamicText, takeaway: dynamicText.optional() }) };
 const DecisionTreeApi = { name: 'LearningDecisionTree', schema: z.object({ title: dynamicText, decision: dynamicText, branches: z.array(z.object({ condition: dynamicText, action: dynamicText, reason: dynamicText.optional() })).min(2).max(4), takeaway: dynamicText }) };
 const ContrastApi = { name: 'LearningContrast', schema: z.object({ title: dynamicText, leftLabel: dynamicText, leftBody: dynamicText, rightLabel: dynamicText, rightBody: dynamicText }) };
+const ComparisonMatrixApi = { name: 'LearningComparisonMatrix', schema: z.object({ title: dynamicText, criteria: z.array(dynamicText).min(2).max(3), options: z.array(z.object({ label: dynamicText, values: z.array(dynamicText).min(2).max(3) })).min(3).max(8) }).superRefine((matrix, context) => {
+  matrix.options.forEach((option, optionIndex) => {
+    if (option.values.length !== matrix.criteria.length) context.addIssue({ code: 'custom', path: ['options', optionIndex, 'values'], message: '每个方案必须为所有比较维度提供对应内容。' });
+  });
+}) };
 const ChecklistApi = { name: 'LearningChecklist', schema: z.object({ title: dynamicText, items: z.array(dynamicText) }) };
 const QuestionApi = { name: 'LearningQuestion', schema: z.object({ title: dynamicText, body: dynamicText, intent: dynamicText.optional(), action: actionSchema }) };
 const ChoiceApi = { name: 'LearningPromptChoices', schema: z.object({
@@ -154,6 +164,7 @@ const stepsImplementation = createComponentImplementation(StepsApi, ({ props }) 
 const exampleImplementation = createComponentImplementation(ExampleApi, ({ props }) => <Block block={{ type: 'example', title: props.title ?? '', scenario: props.scenario ?? '', reasoning: props.reasoning ?? '', ...(props.takeaway ? { takeaway: props.takeaway } : {}) }} />);
 const decisionTreeImplementation = createComponentImplementation(DecisionTreeApi, ({ props }) => <Block block={{ type: 'decision-tree', title: props.title ?? '', decision: props.decision ?? '', branches: props.branches.map((branch) => ({ condition: branch.condition ?? '', action: branch.action ?? '', ...(branch.reason ? { reason: branch.reason } : {}) })), takeaway: props.takeaway ?? '' }} />);
 const contrastImplementation = createComponentImplementation(ContrastApi, ({ props }) => <Block block={{ type: 'contrast', title: props.title ?? '', leftLabel: props.leftLabel ?? '', leftBody: props.leftBody ?? '', rightLabel: props.rightLabel ?? '', rightBody: props.rightBody ?? '' }} />);
+const comparisonMatrixImplementation = createComponentImplementation(ComparisonMatrixApi, ({ props }) => <Block block={{ type: 'comparison-matrix', title: props.title ?? '', criteria: props.criteria.map((criterion) => criterion ?? ''), options: props.options.map((option) => ({ label: option.label ?? '', values: option.values.map((value) => value ?? '') })) }} />);
 const checklistImplementation = createComponentImplementation(ChecklistApi, ({ props }) => <Block block={{ type: 'checklist', title: props.title ?? '', items: props.items.map((item) => item ?? '') }} />);
 const questionImplementation = createComponentImplementation(QuestionApi, ({ props }) => <Block block={{ type: 'question', title: props.title ?? '', body: props.body ?? '', ...(props.intent ? { intent: props.intent } : {}) }} onCoachPrompt={() => { void props.action?.(); }} />);
 const choiceImplementation = createComponentImplementation(ChoiceApi, ({ props }) => (
@@ -177,7 +188,7 @@ const coachImplementation = createComponentImplementation(CoachApi, ({ props }) 
 const learningCatalog = new Catalog<ReactCatalogComponent>(
   A2UI_LEARNING_CATALOG_ID,
   '1.0',
-  [stackImplementation, calloutImplementation, stepsImplementation, exampleImplementation, decisionTreeImplementation, contrastImplementation, checklistImplementation, questionImplementation, choiceImplementation, relationshipMapImplementation, coachImplementation],
+  [stackImplementation, calloutImplementation, stepsImplementation, exampleImplementation, decisionTreeImplementation, contrastImplementation, comparisonMatrixImplementation, checklistImplementation, questionImplementation, choiceImplementation, relationshipMapImplementation, coachImplementation],
   [],
   { instructions: '受限的面试学习组件目录。只渲染文本与已审核的组件，不接受 HTML、CSS 或脚本。理解阶段只显示解释组件。' },
 );

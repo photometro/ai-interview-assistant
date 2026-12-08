@@ -7,16 +7,16 @@ export const a2uiSelectionTaskSchema = z.enum([
   'parallel-evidence', 'scenario-application', 'comparison-boundary', 'concept-network', 'conditional-branch',
 ]);
 
-const selectionTaskBlock: Record<z.infer<typeof a2uiSelectionTaskSchema>, string> = {
-  'core-principle': 'callout',
-  'concept-list': 'checklist',
-  'causal-relation': 'relationship-map',
-  'ordered-process': 'steps',
-  'parallel-evidence': 'checklist',
-  'scenario-application': 'example',
-  'comparison-boundary': 'contrast',
-  'concept-network': 'relationship-map',
-  'conditional-branch': 'decision-tree',
+const selectionTaskBlock: Record<z.infer<typeof a2uiSelectionTaskSchema>, readonly string[]> = {
+  'core-principle': ['callout'],
+  'concept-list': ['checklist'],
+  'causal-relation': ['relationship-map'],
+  'ordered-process': ['steps'],
+  'parallel-evidence': ['checklist'],
+  'scenario-application': ['example'],
+  'comparison-boundary': ['contrast', 'comparison-matrix'],
+  'concept-network': ['relationship-map'],
+  'conditional-branch': ['decision-tree'],
 };
 
 const learningSurfaceBlockSchema = z.discriminatedUnion('type', [
@@ -25,6 +25,7 @@ const learningSurfaceBlockSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('example'), title: shortText(48), scenario: shortText(200), reasoning: shortText(220), takeaway: shortText(140).optional() }),
   z.object({ type: z.literal('decision-tree'), title: shortText(48), decision: shortText(140), branches: z.array(z.object({ condition: shortText(120), action: shortText(180), reason: shortText(120).optional() })).min(2).max(4), takeaway: shortText(140) }),
   z.object({ type: z.literal('contrast'), title: shortText(48), leftLabel: shortText(32), leftBody: shortText(180), rightLabel: shortText(32), rightBody: shortText(180) }),
+  z.object({ type: z.literal('comparison-matrix'), title: shortText(48), criteria: z.array(shortText(32)).min(2).max(3), options: z.array(z.object({ label: shortText(32), values: z.array(shortText(160)).min(2).max(3) })).min(3).max(8) }),
   z.object({ type: z.literal('checklist'), title: shortText(48), items: z.array(shortText(140)).min(2).max(6) }),
   z.object({
     type: z.literal('relationship-map'), title: shortText(48), focus: shortText(140),
@@ -53,10 +54,18 @@ function validatePresentation(presentation: z.infer<typeof learningPresentationB
   if (new Set(types).size !== types.length) {
     context.addIssue({ code: 'custom', path: ['blocks'], message: '两个讲解组件不能重复类型。' });
   }
+  presentation.blocks.forEach((block, blockIndex) => {
+    if (block.type !== 'comparison-matrix') return;
+    block.options.forEach((option, optionIndex) => {
+      if (option.values.length !== block.criteria.length) {
+        context.addIssue({ code: 'custom', path: ['blocks', blockIndex, 'options', optionIndex, 'values'], message: '每个方案必须为所有比较维度提供对应内容。' });
+      }
+    });
+  });
   if (presentation.selectionTask) {
     const expected = selectionTaskBlock[presentation.selectionTask];
-    if (presentation.blocks[0]?.type !== expected) {
-      context.addIssue({ code: 'custom', path: ['blocks', 0, 'type'], message: `认知任务 ${presentation.selectionTask} 必须使用 ${expected} 作为主组件。` });
+    if (!expected.includes(presentation.blocks[0]?.type ?? '')) {
+      context.addIssue({ code: 'custom', path: ['blocks', 0, 'type'], message: `认知任务 ${presentation.selectionTask} 的主组件必须为：${expected.join(' 或 ')}。` });
     }
   }
 }

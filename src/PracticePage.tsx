@@ -3,6 +3,7 @@ import { AlertCircle, ArrowLeft, CheckCircle2, ChevronRight, ChevronUp, EyeOff, 
 import { api, type A2UIBlock, type A2UISurface, type LearningPackage, type LearningPresentation, type LearningTutorMessage, type Question } from './lib/api';
 import { A2UISurfaceView, createA2UISurface, createOfflineLearningSurface } from './A2UIComponents';
 import { resolveLearningPresentation, resolveLearningSurfacePlan } from './lib/learningPresentation';
+import { AI_SUGGESTED_ANSWER_REVIEW_TAG } from './lib/importQuality';
 
 type Props = { bookId?: string; categoryId?: string; reviewMode?: boolean; configured: boolean; onBack: () => void; onToast: (message: string) => void; onDone: () => void };
 type Phase = 'learn' | 'recognize' | 'answer';
@@ -49,6 +50,7 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
   const [finished, setFinished] = useState(false);
   const [loading, setLoading] = useState(true);
   const [favorite, setFavorite] = useState(false);
+  const [answerVerificationBusy, setAnswerVerificationBusy] = useState(false);
   const [reading, setReading] = useState(false);
   const [selectedChoice, setSelectedChoice] = useState('');
   const [choiceChecked, setChoiceChecked] = useState(false);
@@ -131,6 +133,20 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
 
   const current = questions[index];
   currentQuestionIdRef.current = current?.id ?? null;
+  const verifyCurrentSuggestedAnswer = async () => {
+    if (!current || !current.tags.includes(AI_SUGGESTED_ANSWER_REVIEW_TAG) || answerVerificationBusy) return;
+    const tags = current.tags.filter((tag) => tag !== AI_SUGGESTED_ANSWER_REVIEW_TAG);
+    setAnswerVerificationBusy(true);
+    try {
+      await api.updateQuestion(current.id, { question: current.question, answer: current.answer, tags });
+      setQuestions((items) => items.map((question) => question.id === current.id ? { ...question, tags } : question));
+      onToast('已记录为你核验过的答案。');
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : '保存核验状态失败，请重试。');
+    } finally {
+      setAnswerVerificationBusy(false);
+    }
+  };
   const preparationPollIds = useMemo(() => questions.filter((question) => !question.learningPackage && (question.learningPreparationStatus === 'queued' || question.learningPreparationStatus === 'processing')).map((question) => question.id).join(','), [questions]);
   useEffect(() => {
     if (!preparationPollIds || !configured || reviewMode) return;
@@ -220,6 +236,7 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
     ],
   }], `${current?.id ?? 'question'}-tutor-start`);
   const referenceAnswer = current?.answer || activePackage?.suggestedAnswer || '';
+  const currentAnswerIsUnverifiedAI = Boolean(current?.tags.includes(AI_SUGGESTED_ANSWER_REVIEW_TAG));
   const hasDistinctMemoryCue = Boolean(activePackage?.memoryCue && !(presentation.mode === 'relationships' && presentation.takeaway.trim() === activePackage.memoryCue.trim()));
   const offlineLearningSurface = createOfflineLearningSurface({ id: current?.id, question: current?.question, answer: current?.answer, sourceExcerpt: current?.sourceExcerpt });
   const answerSelfCheck = current?.type === 'experience'
@@ -591,7 +608,7 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
 
         {phase === 'answer' && <section className="practice-stage-body practice-answer-body" aria-label="用自己的话回答">
           <div className="practice-stage-heading"><h2>用自己的话回答</h2><p>{activePackage?.answerStructure ?? `先写下自己的回答，再看参考思路。本组共 ${questions.length} 题，完成后结束这一轮练习。`}</p></div>
-          {activePackage?.requiresReview && <p className="practice-ai-verification-note" role="note"><AlertCircle size={15}/>原资料没有官方答案；展示的 AI 建议答案是学习线索，请勿当作标准答案。</p>}
+          {currentAnswerIsUnverifiedAI ? <p className="practice-ai-verification-note" role="note"><AlertCircle size={15}/>题库中的参考答案由 AI 补充，尚未人工核验；请先对照原资料或可靠来源。</p> : activePackage?.requiresReview && <p className="practice-ai-verification-note" role="note"><AlertCircle size={15}/>原资料没有官方答案；展示的 AI 建议答案是学习线索，请勿当作标准答案。</p>}
           <A2UISurfaceView surface={a2uiAnswerSurface} className="a2ui-answer-surface"/>
           <section className="answer-writing-panel" aria-label="输入你的面试回答">
             <div className="answer-writing-head"><span>你的回答</span><span className="answer-length">{answer.length} 字</span></div>
@@ -599,8 +616,9 @@ export function PracticePage({ bookId, categoryId, reviewMode, configured, onBac
             <div className="answer-writing-footer"><span>{current.type === 'experience' ? '请结合自己的真实经历' : '不用照搬参考答案'}</span><span>建议 30–90 秒</span></div>
           </section>
           {revealed && <section className="practice-reference" aria-label="参考思路">
-            <div className="practice-reference-heading"><span className="reference-kicker"><Sparkles size={15}/> {current.answer ? '对照原题参考思路' : activePackage?.suggestedAnswer ? '对照 AI 建议思路' : '参考思路'}</span><button onClick={() => setRevealed(false)} aria-label="收起参考思路"><EyeOff size={16}/></button></div>
+            <div className="practice-reference-heading"><span className="reference-kicker"><Sparkles size={15}/> {currentAnswerIsUnverifiedAI ? 'AI 答案草稿 · 待核验' : current.answer ? '对照原题参考思路' : activePackage?.suggestedAnswer ? '对照 AI 建议思路' : '参考思路'}</span><button onClick={() => setRevealed(false)} aria-label="收起参考思路"><EyeOff size={16}/></button></div>
             <p>{referenceAnswer || '这道题还没有参考答案。可以把自己的总结补充到题库中。'}</p>
+            {currentAnswerIsUnverifiedAI && <div className="practice-ai-caveat"><small>这条 AI 草稿没有被当作原文答案。核对后，你可以确认它已通过人工检查。</small><button type="button" className="text-button" onClick={() => void verifyCurrentSuggestedAnswer()} disabled={answerVerificationBusy}>{answerVerificationBusy ? '正在保存…' : '我已核对并确认这条答案'}</button></div>}
             {!current.answer && activePackage?.suggestedAnswer && <small className="practice-ai-caveat">AI 建议答案仅供核对，技术细节请结合可靠资料确认。</small>}
             {activePackage?.keyPoints?.length ? <ul>{activePackage.keyPoints.map((point, pointIndex) => <li key={pointIndex}>
               <strong>{point}</strong>

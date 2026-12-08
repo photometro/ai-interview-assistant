@@ -10,7 +10,9 @@
     "dev:server": "tsx watch server/index.ts",
     "build": "tsc -b && vite build",
     "start": "tsx server/index.ts",
-    "typecheck": "tsc -b --pretty"
+    "typecheck": "tsc -b --pretty",
+    "test:import": "node --import tsx --test tests/importQuality.test.ts tests/importDocument.test.ts",
+    "test:a2ui": "node --import tsx --test tests/a2uiCatalog.test.ts"
   },
   "dependencies": {
     "@a2ui/markdown-it": "0.2.5",

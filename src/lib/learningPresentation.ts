@@ -60,6 +60,22 @@ function normalizeLearningBlock(value: unknown): A2UILearningBlock | null {
       const rightBody = readText(block.rightBody);
       return leftLabel && leftBody && rightLabel && rightBody ? { type: 'contrast', title, leftLabel, leftBody, rightLabel, rightBody } : null;
     }
+    case 'comparison-matrix': {
+      const rawCriteria = Array.isArray(block.criteria) ? block.criteria : [];
+      const criteria = rawCriteria.map(readText);
+      if (criteria.length < 2 || criteria.length > 3 || criteria.some((criterion) => !criterion)) return null;
+      const rawOptions = Array.isArray(block.options) ? block.options : [];
+      if (rawOptions.length < 3 || rawOptions.length > 8) return null;
+      const options = rawOptions.flatMap((value) => {
+        const option = asRecord(value);
+        const label = readText(option?.label);
+        const values = Array.isArray(option?.values) ? option.values.map(readText) : [];
+        return label && values.length === criteria.length && values.every(Boolean) ? [{ label, values }] : [];
+      });
+      return options.length === rawOptions.length
+        ? { type: 'comparison-matrix', title, criteria, options }
+        : null;
+    }
     case 'checklist': {
       const items = Array.isArray(block.items) ? block.items.map(readText).filter(Boolean).slice(0, 6) : [];
       return items.length >= 2 ? { type: 'checklist', title, items } : null;
@@ -228,7 +244,11 @@ export function resolveLearningPresentation(pack: LearningPackage | null | undef
   const rationale = readText(raw.rationale) || '根据本题内容选择一种更清楚的解释方式。';
   switch (raw.mode) {
     case 'composition': {
-      const blocks = Array.isArray(raw.blocks) ? raw.blocks.map(normalizeLearningBlock).filter((block): block is A2UILearningBlock => Boolean(block)).slice(0, 2) : [];
+      const rawBlocks = Array.isArray(raw.blocks) ? raw.blocks : [];
+      if (rawBlocks.length < 1 || rawBlocks.length > 2) return inferFallbackPresentation(pack, question);
+      const normalizedBlocks = rawBlocks.map(normalizeLearningBlock);
+      if (normalizedBlocks.some((block) => !block)) return inferFallbackPresentation(pack, question);
+      const blocks = normalizedBlocks as A2UILearningBlock[];
       const uniqueTypes = new Set(blocks.map((block) => block.type));
       const inferenceNote = readText(raw.inferenceNote);
       const selectionTask = typeof raw.selectionTask === 'string' && selectionTasks.has(raw.selectionTask as A2UISelectionTask) ? raw.selectionTask as A2UISelectionTask : undefined;
